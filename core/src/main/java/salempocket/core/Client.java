@@ -1080,6 +1080,108 @@ public final class Client implements Session.Listener {
         return true;
     }
 
+    /* ---------------------------------------------------------------- building: placing a thing */
+
+    /**
+     * A thing being placed (the game asked, after a building action): its look, where it would go (game units, a
+     * tile's middle unless placed freely) and its turn (radians, as objects' are), or null.
+     */
+    public static final class Placing {
+        public final int resId;
+        public final byte[] sdt;
+        public Coord rc;
+        public double angle;
+        /** Turned by hand (else it faces you, as the desktop's does). */
+        public boolean turned;
+        /** On the tile grid (a tile's middle). */
+        public boolean snap = true;
+
+        Placing(int resId, byte[] sdt) {
+            this.resId = resId;
+            this.sdt = sdt;
+        }
+    }
+
+    private volatile Placing placing;
+
+    public Placing placing() {
+        return placing;
+    }
+
+    /** Moves the thing being placed to a spot (on the tile grid if it snaps), facing you unless turned by hand. */
+    public synchronized void placeAt(Coord at) {
+        Placing p = placing;
+        if (p == null || at == null)
+            return;
+        Coord rc = at;
+        if (p.snap)
+            rc = new Coord(Math.floorDiv(at.x, World.TILE) * World.TILE + World.TILE / 2, Math.floorDiv(at.y, World.TILE) * World.TILE + World.TILE / 2);
+        p.rc = rc;
+        World.Gob me = world.gob(player);
+        if (!p.turned && me != null && (me.rc.x != rc.x || me.rc.y != rc.y))
+            p.angle = Math.atan2(me.rc.y - rc.y, me.rc.x - rc.x);
+        events.status();
+    }
+
+    /** Turns the thing being placed by `steps` eighths of a turn. */
+    public synchronized void turnPlacing(int steps) {
+        Placing p = placing;
+        if (p == null)
+            return;
+        p.turned = true;
+        p.angle = Math.round((p.angle + steps * Math.PI / 4) / (Math.PI / 4)) * (Math.PI / 4);
+        events.status();
+    }
+
+    public synchronized void snapPlacing(boolean on) {
+        Placing p = placing;
+        if (p != null) {
+            p.snap = on;
+            if (p.rc != null)
+                placeAt(p.rc);
+        }
+    }
+
+    /** Puts it down where it is (as a left click), or gives up (a right click). */
+    public synchronized void place(boolean put) {
+        Placing p = placing;
+        if (p == null || mapview < 0)
+            return;
+        if (put && p.rc == null)
+            return;
+        Coord at = p.rc != null ? p.rc : where();
+        if (at == null)
+            return;
+        trace((put ? "place " : "unplace ") + world.resName(p.resId) + " at " + at);
+        session.wdgmsg(mapview, "place", at, (int) Math.round(p.angle * 180 / Math.PI), put ? 1 : 3, 0);
+        if (!put)
+            placing = null;
+        events.status();
+    }
+
+    private boolean placeMessage(String name, Object[] args) {
+        if (name.equals("place") && args.length > 0) {
+            int a = 0;
+            int res = Panels.num(args[a++]);
+            byte[] sdt = args.length > a && args[a] instanceof byte[] ? (byte[]) args[a] : null;
+            Placing p = new Placing(res, sdt);
+            placing = p;
+            /* to start, two tiles in front of you */
+            World.Gob me = world.gob(player);
+            if (me != null)
+                placeAt(new Coord((int) (me.rc.x + Math.cos(me.angle) * 2 * World.TILE), (int) (me.rc.y + Math.sin(me.angle) * 2 * World.TILE)));
+            trace("placing " + world.resName(res));
+            events.status();
+            return true;
+        }
+        if (name.equals("unplace")) {
+            placing = null;
+            events.status();
+            return true;
+        }
+        return false;
+    }
+
     /* ---------------------------------------------------------------- the character sheet */
 
     /** The proficiencies' full names, by the game's short names, in the desktop's order. */
@@ -1326,6 +1428,8 @@ public final class Client implements Session.Listener {
             events.status();
             return;
         }
+        if (id == mapview && mapview >= 0 && placeMessage(name, args))
+            return;
         try {
             if (sheetMessage(id, name, args))
                 return;

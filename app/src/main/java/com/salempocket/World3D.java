@@ -121,6 +121,13 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
         Client c = renderer.client;
         if (c == null)
             return;
+        if (c.placing() != null) {
+            /* building: the tap says where it goes (the card's Place button puts it down) */
+            Coord to = scene.groundAt(x, y);
+            if (to != null)
+                c.placeAt(to);
+            return;
+        }
         Scene3.Hit hit = scene.hit(x, y, c.player());
         World.Gob g = hit == null ? null : hit.gob;
         if (c.cursor() != null) {

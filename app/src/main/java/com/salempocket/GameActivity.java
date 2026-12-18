@@ -344,6 +344,57 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         pgp.setMargins(0, 0, 0, Ui.dp(this, 250));
         root.addView(progBox, pgp);
 
+        /* building: where the thing goes (tap the ground), its turn, and putting it down */
+        placeCard = new LinearLayout(this);
+        placeCard.setOrientation(LinearLayout.VERTICAL);
+        placeCard.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 240), Ui.ACCENT, 12));
+        placeCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        placeText = Ui.label(this, "", 13, Ui.TEXT, true);
+        placeCard.addView(placeText);
+        LinearLayout pr = new LinearLayout(this);
+        pr.setOrientation(LinearLayout.HORIZONTAL);
+        pr.setPadding(0, Ui.dp(this, 6), 0, 0);
+        Button rl = Ui.button(this, "\u27f2", false), rr = Ui.button(this, "\u27f3", false);
+        snapButton = Ui.button(this, "Grid", false);
+        Button put = Ui.button(this, "Place", true), cancel = Ui.button(this, "Cancel", false);
+        rl.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.turnPlacing(1);
+        });
+        rr.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.turnPlacing(-1);
+        });
+        snapButton.setOnClickListener(v -> {
+            Client c = App.get().client;
+            Client.Placing p = c == null ? null : c.placing();
+            if (p != null)
+                c.snapPlacing(!p.snap);
+        });
+        put.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.place(true);
+        });
+        cancel.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.place(false);
+        });
+        for (Button pb : new Button[] {rl, rr, snapButton, cancel, put}) {
+            pb.setTextSize(14);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(pb == put ? 0 : LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44), pb == put ? 1 : 0);
+            lp.setMargins(0, 0, Ui.dp(this, 6), 0);
+            pr.addView(pb, lp);
+        }
+        placeCard.addView(pr);
+        placeCard.setVisibility(View.GONE);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        plp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 230));
+        root.addView(placeCard, plp);
+
         /* fighting: the attacks and moves, one tap each */
         combatBar = new LinearLayout(this);
         combatBar.setOrientation(LinearLayout.VERTICAL);
@@ -1057,6 +1108,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         charPanel.setVisibility(View.GONE);
     }
 
+    private LinearLayout placeCard;
+    private TextView placeText;
+    private Button snapButton;
+
     private LinearLayout leftCol;
     private TextView hintBanner;
     private String hiddenHint;
@@ -1176,6 +1231,20 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         humours.values = c.humours();
         refreshIcons();
+        Client.Placing pl = c.placing();
+        if (pl != null) {
+            salempocket.core.Res pres = Icons.res(c, pl.resId);
+            String pn = pres != null && pres.tooltip != null ? pres.tooltip : Icons.pretty(c.world.resName(pl.resId));
+            placeText.setText("Building " + pn + ": tap the ground where it goes, turn it, then Place. Walk with the stick.");
+            snapButton.setText(pl.snap ? "Grid \u2713" : "Grid");
+            if (placeCard.getVisibility() != View.VISIBLE) {
+                closePanel();
+                closeActions();
+            }
+            placeCard.setVisibility(View.VISIBLE);
+        } else {
+            placeCard.setVisibility(View.GONE);
+        }
         if (charPanel.getVisibility() == View.VISIBLE)
             charPanel.show(c);
         String hint = c.hint();

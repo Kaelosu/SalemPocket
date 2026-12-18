@@ -283,6 +283,14 @@ public final class Scene3 {
             if (!object(f, g, xf, p, now))
                 f.waiting.add(g);
         }
+        /* a thing being placed (building): drawn where it would go, not tappable */
+        World.Gob gh = ghost;
+        if (gh != null && gh.rc != null) {
+            float gz = height(gh.rc.x, gh.rc.y);
+            float[] gxf = M4.mul(M4.xlate(gh.rc.x, -gh.rc.y, gz), M4.rot(0, 0, 1, (float) -gh.angle));
+            object(f, gh, gxf, new double[] {gh.rc.x, gh.rc.y}, now);
+            placed.remove(gh.id);
+        }
         if (animated.size() > 0 && (now / 1000) % 10 == 0)
             animated.keySet().retainAll(placed.keySet());
         Map<Long, List<Part>> byGob = new HashMap<Long, List<Part>>();
@@ -523,6 +531,9 @@ public final class Scene3 {
 
     private final Map<Long, Animated> animated = new HashMap<Long, Animated>();
     private final Map<Model, Pose> restPoses = new java.util.WeakHashMap<Model, Pose>();
+    /** A thing being placed, to draw (id -1), or null. */
+    public volatile World.Gob ghost;
+
     /** Animations on (false: everything stands in its resting pose). */
     public boolean animate = true;
 

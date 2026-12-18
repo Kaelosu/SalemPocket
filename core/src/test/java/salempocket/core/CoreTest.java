@@ -757,6 +757,18 @@ public class CoreTest {
         c.raise("natp");
         c.learn(sh.learnable.get(0));
         check(waitFor(() -> f.wdgmsgs().contains("114 sattr [natp]") && f.wdgmsgs().contains("114 buy [childthings]"), 2000), "raising and learning");
+        f.rel(115, wdgmsg(4, "place", 20));
+        /* seq 115 */
+        check(waitFor(() -> c.placing() != null, 2000), "building: the game asks where to put it");
+        c.placeAt(new Coord(1503, 1497));
+        Client.Placing plc = c.placing();
+        check(plc.rc.equals(new Coord(1501, 1501)), "on the tile grid: the tile's middle " + plc.rc);
+        c.turnPlacing(2);
+        check(Math.abs(Math.abs(plc.angle) % (Math.PI / 4)) < 1e-9 && plc.turned, "turned by an eighth at a time");
+        c.place(true);
+        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 place [(1501, 1501), ") && x.endsWith(", 1, 0]")), 2000), "put down there");
+        f.rel(116, wdgmsg(4, "unplace"));
+        check(waitFor(() -> c.placing() == null, 2000), "the game says it's placed");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

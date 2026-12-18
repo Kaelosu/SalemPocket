@@ -80,6 +80,16 @@ public final class World {
         /** Effects on it (climbing, a glow, a sound...): overlay id to [resource id, sprite data bytes..., start time]. */
         public java.util.Map<Integer, Object[]> overlays = java.util.Collections.emptyMap();
 
+        /** A thing that isn't in the world (a building's outline while placing it). */
+        public static Gob ghost(int resId, byte[] sdt, Coord rc, double angle) {
+            Gob g = new Gob(-1, 0);
+            g.resId = resId;
+            g.sdt = sdt;
+            g.rc = rc;
+            g.angle = angle;
+            return g;
+        }
+
         Gob(long id, int frame) {
             this.id = id;
             this.frame = frame;

@@ -149,6 +149,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     private void frame(Client c, long t0) {
         follow(c, t0);
+        Client.Placing pl = c.placing();
+        scene.ghost = pl == null || pl.rc == null ? null : World.Gob.ghost(pl.resId, pl.sdt, pl.rc, pl.angle);
         Scene3.Frame f = scene.build(c.player(), t0);
         GLES20.glUseProgram(prog);
         GLES20.glUniform3f(uSun, f.sun[0], f.sun[1], f.sun[2]);
