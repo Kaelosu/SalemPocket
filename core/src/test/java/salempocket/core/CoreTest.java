@@ -530,7 +530,7 @@ public class CoreTest {
         Msg ca = new Msg(Msg.RMSG_CATTR);
         for (String an : new String[] {"blood", "phlegm", "ybile", "bbile"})
             ca.addstring(an).addint32(5000).addint32(6000);
-        f.rel(40, pag, ca, newwdg(50, "scm", 3, new Object[] {"menu"}), newwdg(51, "speedget", 3, new Object[] {new Coord(0, 0)}, 1, 2),
+        f.rel(40, pag, ca, newwdg(50, "cnt", 3, new Object[] {"menu"}), newwdg(51, "speedget", 3, new Object[] {new Coord(0, 0)}, 1, 2),
               wdgmsg(3, "stm", 1000, 2000, 3000, 4000), wdgmsg(3, "htm", 500, 1500, 2500, 3500),
               newwdg(52, "make", 3, new Object[] {"craft"}, "Board"), wdgmsg(52, "inpop", 20, 1, 21, 2), wdgmsg(52, "opop", 20, 1),
               wdgmsg(4, "curs", "gfx/hud/curs/dig", 1), newwdg(53, "frv", 3, new Object[] {"fight"}), wdgmsg(53, "new", 901, 0),
@@ -554,7 +554,7 @@ public class CoreTest {
         c.craft(true);
         c.cancelCursor();
         c.interact(s.world.gob(900), 16, new Coord(1310, 1440));
-        for (String w : new String[] {"50 act [dig]", "51 set [2]", "4 click [(0, 0), (1300, 1450), 1, 0, 0, 900, (1300, 1450), 0, -1]", "52 make [1]",
+        for (String w : new String[] {"3 act [dig]", "51 set [2]", "4 click [(0, 0), (1300, 1450), 1, 0, 0, 900, (1300, 1450), 0, -1]", "52 make [1]",
             "4 click [(0, 0), (1400, 1500), 3, 0]", "4 click [(0, 0), (1310, 1440), 3, 0, 0, 900, (1300, 1450), 0, 16]"})
             check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
         c.peekMenu(c.panels().inventory.at(new Coord(3, 0)));

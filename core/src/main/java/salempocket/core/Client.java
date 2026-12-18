@@ -695,11 +695,14 @@ public final class Client implements Session.Listener {
     }
 
     public synchronized void act(String... ad) {
-        if (menugrid < 0 || ad == null || ad.length == 0)
+        /* Salem's action menu is made by the client itself, not sent by the server: its actions go to the game
+         * screen (as the desktop's GameUI passes its menu's on). An older server's own "scm" menu, if one came. */
+        int to = menugrid >= 0 ? menugrid : gameui;
+        if (to < 0 || ad == null || ad.length == 0)
             return;
-        trace("act " + java.util.Arrays.toString(ad) + " (to menu " + menugrid + ")");
+        trace("act " + java.util.Arrays.toString(ad) + " (to " + (menugrid >= 0 ? "menu " : "game screen ") + to + ")");
         watchUntil = System.currentTimeMillis() + 20000;
-        session.wdgmsg(menugrid, "act", (Object[]) ad);
+        session.wdgmsg(to, "act", (Object[]) ad);
     }
 
     /** A left click on something, for actions that want a target (attacks, lifting, digging at a spot). */
