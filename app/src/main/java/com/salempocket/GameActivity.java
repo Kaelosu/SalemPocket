@@ -53,6 +53,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         if (c0 != null) {
             world3d = new World3D(this, c0.world);
             world3d.listener = this;
+            world3d.renderer.fps = getSharedPreferences("view", MODE_PRIVATE).getInt("fps", 30);
             root.addView(world3d);
         }
         showView();
@@ -236,7 +237,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private void more() {
         String view = flat ? "Show the 3D view" : "Show the flat map";
         String look = plain ? "Flat map: the game's textures" : "Flat map: plain colours (faster)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", "Log out"}, (d, w) -> {
+        final int[] rates = {30, 60, 20};
+        int cur = getSharedPreferences("view", MODE_PRIVATE).getInt("fps", 30);
+        int next = rates[0];
+        for (int i = 0; i < rates.length; i++)
+            if (rates[i] == cur)
+                next = rates[(i + 1) % rates.length];
+        final int nextRate = next;
+        String fpsItem = "3D: " + cur + " frames a second (tap for " + next + (next < cur ? ", cooler)" : ", smoother)");
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -246,6 +255,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 map.plain(plain);
             } else if (w == 2) {
                 Ui.showLog(this);
+            } else if (w == 3) {
+                getSharedPreferences("view", MODE_PRIVATE).edit().putInt("fps", nextRate).apply();
+                if (world3d != null)
+                    world3d.renderer.fps = nextRate;
             } else {
                 confirmLogout();
             }

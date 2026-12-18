@@ -177,13 +177,18 @@ public final class Scene3 {
     public static final class Painted {
         private final Map<Long, long[]> done = new HashMap<Long, long[]>();
 
+        /** Pictures painted while textures were missing are painted again at most this often (milliseconds). */
+        public long retry = 2000;
+
         public boolean needs(Ground g, int generation) {
             long[] d = done.get(g.key());
-            return d == null || d[0] != g.stamp || (d[1] == 0 && d[2] != generation);
+            if (d == null || d[0] != g.stamp)
+                return true;
+            return d[1] == 0 && d[2] != generation && System.currentTimeMillis() - d[3] >= retry;
         }
 
         public void painted(Ground g, boolean complete, int generation) {
-            done.put(g.key(), new long[] {g.stamp, complete ? 1 : 0, generation});
+            done.put(g.key(), new long[] {g.stamp, complete ? 1 : 0, generation, System.currentTimeMillis()});
         }
 
         public void forget(Long key) {

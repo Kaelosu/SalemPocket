@@ -113,7 +113,9 @@ public final class Res {
 
     /** Whether this resource holds a 3D model (or a link to one). */
     public boolean is3d() {
-        return raw.containsKey("mesh") || raw.containsKey("skel") || raw.containsKey("skan") || raw.containsKey("rlink") || raw.containsKey("code");
+        /* a texture-only resource counts too: clothes, skins and hair colours are textures laid over a body's mesh */
+        return raw.containsKey("mesh") || raw.containsKey("skel") || raw.containsKey("skan") || raw.containsKey("rlink") || raw.containsKey("code")
+               || raw.containsKey("mat2") || raw.containsKey("mat") || raw.containsKey("tex");
     }
 
     /** The picture layer with an id, or null. */

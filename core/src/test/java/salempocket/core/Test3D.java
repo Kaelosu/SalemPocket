@@ -396,6 +396,30 @@ public class Test3D {
             if (p.gob == 1)
                 check(Math.abs(p.xf[12] - 300) < 1e-3 && Math.abs(p.xf[13] + 330) < 1e-3 && Math.abs(p.xf[14] - s.height(300, 330)) < 1e-3,
                       "the cube stands on the ground at its place (GL y turned round)");
+        System.out.println("D3b. people: a body's mesh painted with texture-only resources (skin, then clothes over it)");
+        Msg tmat = new Msg(0);
+        tmat.adduint16(1).addstring("tex").addlist(0).adduint8(Msg.T_END);
+        byte[] tpng = CoreTest.png(16, 16, 0x8020a040, true);
+        Msg ttex = new Msg(0);
+        ttex.adduint16(0).adduint16(0).adduint16(0).adduint16(16).adduint16(16).adduint8(0).addint32(tpng.length).addbytes(tpng);
+        CoreTest.served.put("test/shirt", CoreTest.res("tex", ttex.blob, "mat2", tmat.blob));
+        world.resId(12, "test/shirt", 1);
+        World.Gob person = gob(world, 3, 10, 260, 360, 0, null);
+        person.composite = true;
+        person.mods = Arrays.asList(new World.Mod(10, new int[] {10, 12}));
+        s.build(-1, System.currentTimeMillis());
+        looks.idle(5000);
+        Scene3.Frame fp = s.build(-1, System.currentTimeMillis());
+        int layers = 0;
+        for (Scene3.Part p : fp.solid)
+            if (p.gob == 3 && s.texture(p) != null)
+                layers++;
+        check(layers == 2 && Res.parse("x", CoreTest.served.get("test/shirt")).is3d(), "the mesh drawn twice, once per texture resource, both textures found: " + layers);
+        check(!fp.waiting.stream().anyMatch(g -> g.id == 3), "so the person isn't left waiting as a marker");
+        synchronized (world) {
+            world.remove(3, 2);
+        }
+
         /* tapping */
         float[] cubeTop = s.toScreen(300, 330, s.height(300, 330) + 5);
         World.Gob picked = s.pick(cubeTop[0], cubeTop[1], -1);

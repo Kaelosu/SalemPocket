@@ -36,7 +36,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         void drawn(Scene3 scene, Scene3.Frame f);
     }
 
-    private static final String VS = "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform float u_amb, u_dif, u_unlit;\n"
+    /* invariant: a body and the clothes painted over it land on exactly the same depths, so the clothes show */
+    private static final String VS = "invariant gl_Position;\n" + "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform float u_amb, u_dif, u_unlit;\n"
         + "attribute vec3 a_pos;\n" + "attribute vec3 a_nrm;\n" + "attribute vec2 a_uv;\n" + "varying vec2 v_uv;\n" + "varying float v_light;\n"
         + "void main() {\n" + "  gl_Position = u_mvp * vec4(a_pos, 1.0);\n" + "  vec3 n = normalize((u_model * vec4(a_nrm, 0.0)).xyz);\n"
         + "  float d = max(dot(n, u_sun), 0.0);\n" + "  v_light = mix(u_amb + u_dif * d, 1.0, u_unlit);\n" + "  v_uv = a_uv;\n" + "}\n";
@@ -109,9 +110,25 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         scene.h = h;
     }
 
+    /** Frames per second at most (fewer keeps the phone cooler); 0 for as many as the screen shows. */
+    volatile int fps = 30;
+    private long lastStart;
+
     @Override
     public void onDrawFrame(GL10 unused) {
-        long t0 = System.currentTimeMillis();
+        int cap = fps;
+        if (cap > 0) {
+            long wait = 1000 / cap - (System.currentTimeMillis() - lastStart);
+            if (wait > 0) {
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+        lastStart = System.currentTimeMillis();
+        long t0 = lastStart;
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         Client c = client;
         if (c == null)
@@ -154,6 +171,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
                 budget--;
                 t = paintGround(g, f.det, t, gen);
             }
+            if (t != null)
+                t[1] = frameNo; /* in use: not to be freed (it was, every ten seconds: the ground blinked) */
             draw(g.geom, g.idx, null, t == null ? blank : t[0], null, 0, false, 0.01f);
         }
         /* solid parts, then see-through ones over them */
