@@ -578,9 +578,8 @@ public final class Session {
                                 else if (!ol.containsKey(olid) || (Integer) ol.get(olid)[0] != resid) {
                                     ol.put(olid, new Object[] {resid, sdt, now});
                                     /* a sound put on a thing (a swing's whoosh, a tool's knock): played as it comes */
-                                    String rn = w.resName(resid);
-                                    if (rn != null && rn.startsWith("sfx/"))
-                                        deliver(new Object[] {"sfx", resid, 1.0, 1.0});
+                                    /* (any overlay: the app plays it if its resource has sounds) */
+                                    deliver(new Object[] {"sfx", resid, -1.0, 1.0});
                                 }
                                 g.overlays = ol;
                                 g.looks++;

@@ -703,6 +703,9 @@ public final class Client implements Session.Listener {
             case "scm":
                 menugrid = id;
                 break;
+            case "chr":
+                charWidget = id;
+                break;
             case "frv":
                 fightview = id;
                 foes.clear();
@@ -1077,6 +1080,133 @@ public final class Client implements Session.Listener {
         return true;
     }
 
+    /* ---------------------------------------------------------------- the character sheet */
+
+    /** The proficiencies' full names, by the game's short names, in the desktop's order. */
+    public static final String[][] PROFICIENCIES = {{"arts", "Arts & Crafts"}, {"cloak", "Cloak & Dagger"}, {"faith", "Faith & Wisdom"},
+        {"wild", "Flora & Fauna"}, {"nail", "Hammer & Nail"}, {"hung", "Hunting & Hideworking"}, {"law", "Law & Lore"},
+        {"mine", "Mines & Mountains"}, {"pots", "Herbs & Sprouts"}, {"fire", "Sparks & Embers"}, {"stock", "Stocks & Cultivars"},
+        {"spice", "Sugar & Spice"}, {"thread", "Thread & Needle"}, {"natp", "Natural Philosophy"}, {"perp", "Perennial Philosophy"}};
+
+    public static String proficiencyName(String code) {
+        for (String[] p : PROFICIENCIES)
+            if (p[0].equals(code))
+                return p[1];
+        return code;
+    }
+
+    /** A skill: its name, its resource (picture and full name), and what it costs (proficiency, points). */
+    public static final class Skill {
+        public final String name;
+        public final int resId;
+        public final String[] costAttr;
+        public final int[] costPts;
+
+        Skill(String name, int resId, String[] costAttr, int[] costPts) {
+            this.name = name;
+            this.resId = resId;
+            this.costAttr = costAttr;
+            this.costPts = costPts;
+        }
+    }
+
+    /** The character sheet: proficiencies (code -> cap, learning points, buyable), skills known and to learn, inspiration. */
+    public static final class Sheet {
+        public final Map<String, int[]> exp = new java.util.LinkedHashMap<String, int[]>();
+        public List<Skill> known = new ArrayList<Skill>(), learnable = new ArrayList<Skill>();
+        public int inspiration = -1;
+    }
+
+    private int charWidget = -1;
+    private final Sheet sheet = new Sheet();
+    private List<Skill> cskAcc, nskAcc;
+
+    public synchronized Sheet sheet() {
+        Sheet c = new Sheet();
+        for (Map.Entry<String, int[]> e : sheet.exp.entrySet())
+            c.exp.put(e.getKey(), e.getValue().clone());
+        c.known = new ArrayList<Skill>(sheet.known);
+        c.learnable = new ArrayList<Skill>(sheet.learnable);
+        c.inspiration = sheet.inspiration;
+        return c;
+    }
+
+    /** A proficiency's level now (its attribute's base), or -1. */
+    public int proficiency(String code) {
+        int[] a = world.attr(code);
+        return a == null ? -1 : a[0];
+    }
+
+    /** Raises a proficiency a level with its learning points. */
+    public synchronized void raise(String code) {
+        if (charWidget >= 0) {
+            trace("raise " + code);
+            session.wdgmsg(charWidget, "sattr", code);
+        }
+    }
+
+    /** Learns a skill. */
+    public synchronized void learn(Skill sk) {
+        if (charWidget >= 0) {
+            trace("learn " + sk.name);
+            session.wdgmsg(charWidget, "buy", sk.name);
+        }
+    }
+
+    private static List<Skill> skills(List<Skill> into, Object[] a, int i) {
+        while (i < a.length) {
+            String nm = String.valueOf(a[i++]);
+            int res = i < a.length ? Panels.num(a[i++]) : -1;
+            List<String> ca = new ArrayList<String>();
+            List<Integer> cv = new ArrayList<Integer>();
+            while (i < a.length && !"".equals(a[i])) {
+                ca.add(String.valueOf(a[i]));
+                cv.add(i + 1 < a.length ? Panels.num(a[i + 1]) : 0);
+                i += 2;
+            }
+            i++;
+            int[] v = new int[cv.size()];
+            for (int k = 0; k < v.length; k++)
+                v[k] = cv.get(k);
+            into.add(new Skill(nm, res, ca.toArray(new String[0]), v));
+        }
+        return into;
+    }
+
+    private boolean sheetMessage(int id, String name, Object[] args) {
+        if (id != charWidget || charWidget < 0)
+            return false;
+        switch (name) {
+            case "exp":
+                for (int i = 0; i + 3 < args.length; i += 4)
+                    sheet.exp.put(String.valueOf(args[i]), new int[] {Panels.num(args[i + 1]), Panels.num(args[i + 2]), Panels.num(args[i + 3])});
+                break;
+            case "csk": {
+                boolean more = args.length > 0 && Panels.num(args[0]) != 0;
+                List<Skill> l = skills(cskAcc != null ? cskAcc : new ArrayList<Skill>(), args, 1);
+                cskAcc = more ? l : null;
+                if (!more)
+                    sheet.known = l;
+                break;
+            }
+            case "nsk": {
+                boolean more = args.length > 0 && Panels.num(args[0]) != 0;
+                List<Skill> l = skills(nskAcc != null ? nskAcc : new ArrayList<Skill>(), args, 1);
+                nskAcc = more ? l : null;
+                if (!more)
+                    sheet.learnable = l;
+                break;
+            }
+            case "tmexp":
+                sheet.inspiration = args.length > 0 ? Panels.num(args[0]) : -1;
+                break;
+            default:
+                return false;
+        }
+        events.status();
+        return true;
+    }
+
     /* ---------------------------------------------------------------- shops */
 
     /** Buys what a shop box (a stall's goods) offers. */
@@ -1197,6 +1327,8 @@ public final class Client implements Session.Listener {
             return;
         }
         try {
+            if (sheetMessage(id, name, args))
+                return;
             if (chatMessage(id, name, args))
                 return;
         } catch (RuntimeException e) {
@@ -1280,6 +1412,9 @@ public final class Client implements Session.Listener {
     @Override
     public void sound(int resId, double vol, double speed) {
         String n = world.resName(resId);
+        /* vol < 0: an overlay's resource, played only if it turns out to have sounds (not logged: most don't) */
+        if (vol >= 0)
+            trace("sound " + n + " vol " + String.format(java.util.Locale.ROOT, "%.2f", vol));
         if (n != null)
             events.sound(n, vol, speed);
     }

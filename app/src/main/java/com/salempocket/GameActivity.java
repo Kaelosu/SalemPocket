@@ -188,6 +188,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         chat.setElevation(Ui.dp(this, 9));
         root.addView(chat, chp);
 
+        /* the character sheet: proficiencies and skills */
+        charPanel = new CharPanel(this, this::closeChar);
+        charPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams cpp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                    (int) (getResources().getDisplayMetrics().heightPixels * 0.62), Gravity.BOTTOM);
+        cpp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
+        charPanel.setElevation(Ui.dp(this, 9));
+        root.addView(charPanel, cpp);
+
         actionsPanel = new ActionsPanel(this, this);
         actionsPanel.setVisibility(View.GONE);
         actionsPanel.setElevation(Ui.dp(this, 8));
@@ -286,19 +295,19 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         root.addView(feastCard, fcp);
 
         /* the game's hint (the tutorial's "Speak to the man or woman..."): tap to put it away */
-        hintBanner = Ui.label(this, "", 14, 0xff3b2614, true);
-        hintBanner.setBackground(Ui.box(this, 0xf0e9d9b2, 0xff6b4423, 10));
-        hintBanner.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        hintBanner.setGravity(Gravity.CENTER);
+        hintBanner = Ui.label(this, "", 12, 0xff3b2614, true);
+        hintBanner.setBackground(Ui.box(this, 0xe8e9d9b2, 0xff6b4423, 8));
+        hintBanner.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+        hintBanner.setMaxLines(2);
         hintBanner.setVisibility(View.GONE);
         hintBanner.setOnClickListener(v -> {
-            Client c = App.get().client;
-            if (c != null)
-                c.dismissHint();
+            /* tapped: put away until the game gives a new hint */
+            hiddenHint = hintBanner.getText().toString();
+            hintBanner.setVisibility(View.GONE);
         });
-        FrameLayout.LayoutParams hbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.BOTTOM);
-        hbp.setMargins(Ui.dp(this, 30), 0, Ui.dp(this, 30), Ui.dp(this, 340));
+        FrameLayout.LayoutParams hbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hbp.setMargins(Ui.dp(this, 12), Ui.dp(this, 84), Ui.dp(this, 12), 0);
         root.addView(hintBanner, hbp);
 
         /* an action waiting for its target */
@@ -407,7 +416,14 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 openChat();
         });
         more.setOnClickListener(v -> more());
-        for (Button bt : new Button[] {more, chatButton}) {
+        Button charButton = round("\uD83D\uDCDC");
+        charButton.setOnClickListener(v -> {
+            if (charPanel.getVisibility() == View.VISIBLE)
+                closeChar();
+            else
+                openChar();
+        });
+        for (Button bt : new Button[] {more, chatButton, charButton}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
             lp.setMargins(0, 0, 0, Ui.dp(this, 8));
             side.addView(bt, lp);
@@ -794,6 +810,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     public void onBackPressed() {
         if (chat.getVisibility() == View.VISIBLE)
             closeChat();
+        else if (charPanel.getVisibility() == View.VISIBLE)
+            closeChar();
         else if (things.getVisibility() == View.VISIBLE)
             closePanel();
         else
@@ -1026,8 +1044,22 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             v.setVisibility(View.VISIBLE);
     }
 
+    private CharPanel charPanel;
+
+    private void openChar() {
+        closePanel();
+        closeActions();
+        charPanel.setVisibility(View.VISIBLE);
+        charPanel.show(App.get().client);
+    }
+
+    private void closeChar() {
+        charPanel.setVisibility(View.GONE);
+    }
+
     private LinearLayout leftCol;
     private TextView hintBanner;
+    private String hiddenHint;
     private ChatPanel chat;
     private Button chatButton;
 
@@ -1144,9 +1176,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         humours.values = c.humours();
         refreshIcons();
+        if (charPanel.getVisibility() == View.VISIBLE)
+            charPanel.show(c);
         String hint = c.hint();
-        hintBanner.setText(hint == null ? "" : hint);
-        hintBanner.setVisibility(hint == null || hint.isEmpty() ? View.GONE : View.VISIBLE);
+        String ht = hint == null || hint.isEmpty() ? null : hint + "   \u2715";
+        hintBanner.setText(ht == null ? "" : ht);
+        hintBanner.setVisibility(ht == null || ht.equals(hiddenHint) ? View.GONE : View.VISIBLE);
         int pg = c.progress();
         progBox.setVisibility(pg >= 0 && c.make() == null ? View.VISIBLE : View.GONE);
         if (pg >= 0) {

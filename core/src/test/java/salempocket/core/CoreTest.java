@@ -746,6 +746,17 @@ public class CoreTest {
         check(waitFor(() -> soundsHeard.contains("sfx/hit"), 2000), "a sound to play: " + soundsHeard);
         f.rel(109, wdgmsg(113, "rm"));
         check(waitFor(() -> c.hint() == null, 2000), "the hint goes");
+        f.rel(110, newwdg(114, "chr", 3, new Object[] {"chr"}), wdgmsg(114, "exp", "law", 500, 320, 0, "natp", 500, 600, 1),
+              wdgmsg(114, "nsk", 0, "childthings", 21, "law", 300, ""), wdgmsg(114, "csk", 0, "walking", 20, ""), wdgmsg(114, "tmexp", 415000));
+        /* seq 110-114 */
+        check(waitFor(() -> c.sheet().inspiration == 415000, 2000), "the character sheet arrived");
+        Client.Sheet sh = c.sheet();
+        check(sh.exp.get("law")[1] == 320 && sh.exp.get("natp")[2] == 1, "proficiencies: learning points, and which can be raised");
+        check(sh.learnable.size() == 1 && sh.learnable.get(0).name.equals("childthings") && sh.learnable.get(0).costAttr[0].equals("law")
+              && sh.learnable.get(0).costPts[0] == 300 && sh.known.size() == 1, "skills to learn with their costs, and known ones");
+        c.raise("natp");
+        c.learn(sh.learnable.get(0));
+        check(waitFor(() -> f.wdgmsgs().contains("114 sattr [natp]") && f.wdgmsgs().contains("114 buy [childthings]"), 2000), "raising and learning");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

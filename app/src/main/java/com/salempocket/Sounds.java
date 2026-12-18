@@ -40,8 +40,10 @@ final class Sounds {
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             .build();
         pool.setOnLoadCompleteListener((p, id, status) -> {
-            if (status != 0)
+            if (status != 0) {
+                salempocket.core.Client.trace("sfx: a clip couldn't be decoded (" + status + ")");
                 return;
+            }
             ready.add(id);
             float[] w = waiting.remove(id);
             if (w != null)
@@ -53,7 +55,16 @@ final class Sounds {
     void play(String res, double vol, double speed) {
         if (!on || res == null)
             return;
-        play(res, (float) vol, (float) speed, System.currentTimeMillis() + 1500);
+        quiet = vol < 0;
+        play(res, (float) (vol < 0 ? 1 : vol), (float) speed, System.currentTimeMillis() + 3000);
+    }
+
+    /** Not logging (an overlay's resource, which mostly has no sounds). */
+    private boolean quiet;
+
+    private void log(String s) {
+        if (!quiet)
+            salempocket.core.Client.trace("sfx: " + s);
     }
 
     private void play(final String res, final float vol, final float speed, final long until) {
@@ -64,6 +75,8 @@ final class Sounds {
                 /* on its way: a moment more, then give up (a late sound is worse than none) */
                 if (System.currentTimeMillis() < until && App.get().looks.failure(res) == null)
                     main.postDelayed(() -> play(res, vol, speed, until), 150);
+                else
+                    log(res + " not here in time (" + App.get().looks.failure(res) + ")");
                 return;
             }
             List<Object[]> clips = r.sounds();
@@ -81,6 +94,7 @@ final class Sounds {
                     vs[i] = (float) (double) (Double) clips.get(i)[1];
                 } catch (Exception e) {
                     ids[i] = 0;
+                    log(res + " couldn't be loaded: " + e);
                 }
             }
             loaded.put(res, ids);
@@ -88,6 +102,7 @@ final class Sounds {
         }
         if (ids.length == 0)
             return;
+        salempocket.core.Client.trace("sfx: play " + res + " (" + ids.length + " clips)");
         int k = rnd.nextInt(ids.length);
         int id = ids[k];
         if (id == 0)
