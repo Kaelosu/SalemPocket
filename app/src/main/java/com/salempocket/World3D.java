@@ -115,11 +115,12 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
         Client c = renderer.client;
         if (c == null)
             return;
-        World.Gob g = scene.pick(x, y, c.player());
+        Scene3.Hit hit = scene.hit(x, y, c.player());
+        World.Gob g = hit == null ? null : hit.gob;
         if (c.cursor() != null) {
             /* an action is waiting for its target: the tap aims it (a thing, or a spot on the ground) */
             if (g != null)
-                c.clickGob(g);
+                c.clickGob(g, hit.part, hit.at);
             else {
                 Coord to = scene.groundAt(x, y);
                 if (to != null)
@@ -136,7 +137,7 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
                 if (holding)
                     c.useHeldOn(g);
                 else
-                    c.interact(g);
+                    c.interact(g, hit.part, hit.at); /* the part pressed: a house's door, a mine's entrance */
             }
         } else if (!longPress) {
             selected = -1;

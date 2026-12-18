@@ -28,7 +28,8 @@ public class App extends Application implements Client.Events {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        looks = new ResLoader(ResLoader.DEFAULT_BASE, new File(getCacheDir(), "res"));
+        /* kept in the app's own files (not its cache, which Android may empty), so each resource downloads once */
+        looks = new ResLoader(ResLoader.DEFAULT_BASE, new File(getFilesDir(), "res"));
     }
 
     static App get() {

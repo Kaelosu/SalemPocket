@@ -62,7 +62,9 @@ final class Ui {
 
     /** The app's log (what happened, and any problems), with a button to copy it to send. */
     static void showLog(android.app.Activity a) {
-        java.util.List<String> lines = salempocket.core.Client.traceLog();
+        java.util.List<String> lines = new java.util.ArrayList<String>(salempocket.core.Client.traceLog());
+        salempocket.core.ResLoader l = App.get().looks;
+        lines.add("game resources this run: " + l.fromDisk + " from the phone, " + l.fetched + " downloaded, " + l.failures + " missing");
         final String all = lines.isEmpty() ? "(nothing logged yet)" : String.join("\n", lines);
         TextView t = label(a, all, 11, TEXT, false);
         t.setTypeface(Typeface.MONOSPACE);

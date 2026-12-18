@@ -440,6 +440,15 @@ public class Test3D {
                 if (r != null && m == null)
                     check(false, "model " + n + " reads: " + Model.bad.get(n));
             }
+            /* a house's door: the part the server wants clicked to go in */
+            World.Gob barn = null;
+            for (World.Gob g : world.gobs())
+                if ("gfx/terobjs/barn".equals(world.resName(g.resId)))
+                    barn = g;
+            if (barn != null) {
+                Scene3.Hit door = s.nearestPart(barn.id, barn.rc.x + 200, barn.rc.y);
+                check(door != null && door.part == 16, "the barn's door is its part 16, found for the use button: " + (door == null ? "none" : door.part + " at " + door.at));
+            }
             int plants = 0;
             for (Scene3.Part p : f.solid)
                 if (p.geom.nv > 2000)

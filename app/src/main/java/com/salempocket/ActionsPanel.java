@@ -80,18 +80,22 @@ final class ActionsPanel extends LinearLayout {
         addView(sc, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
     }
 
-    /** An action as the panel shows it: its resource, and what its action layer says (null while loading). */
+    /** An action or category as the panel shows it: its resource name and version, the resource (null while loading). */
     static final class Act {
-        final World.Pagina p;
+        final String name;
+        final int ver;
+        final boolean enabled;
         final Res res;
 
-        Act(World.Pagina p, Res res) {
-            this.p = p;
+        Act(String name, int ver, boolean enabled, Res res) {
+            this.name = name;
+            this.ver = ver;
+            this.enabled = enabled;
             this.res = res;
         }
 
-        String name() {
-            return res != null && res.action != null ? res.action.name : Icons.pretty(p.res);
+        String label() {
+            return res != null && res.action != null ? res.action.name : Icons.pretty(name);
         }
 
         String parent() {
@@ -103,43 +107,61 @@ final class ActionsPanel extends LinearLayout {
         }
     }
 
-    /** Your actions, each with its resource (asked for if not here yet). */
-    private List<Act> all() {
-        List<Act> l = new ArrayList<Act>();
-        for (World.Pagina p : client.world.paginae())
-            l.add(new Act(p, App.get().looks.get(p.res, p.ver)));
-        return l;
+    private Map<String, Act> nodes = new LinkedHashMap<String, Act>();
+
+    /**
+     * The menu as the game builds it: every action you have, and the categories above it (following each action's
+     * parent, and its parent's, up to the top, as the desktop's menu does: categories needn't be sent to be shown).
+     */
+    private void build() {
+        Map<String, Act> n = new LinkedHashMap<String, Act>();
+        java.util.ArrayDeque<String[]> open = new java.util.ArrayDeque<String[]>();
+        for (World.Pagina p : client.world.paginae()) {
+            Res r = App.get().looks.get(p.res, p.ver);
+            n.put(p.res, new Act(p.res, p.ver, p.enabled, r));
+            if (r != null && r.action != null && r.action.parent != null)
+                open.add(new String[] {r.action.parent, String.valueOf(r.action.parentVer)});
+        }
+        while (!open.isEmpty()) {
+            String[] e = open.poll();
+            if (n.containsKey(e[0]))
+                continue;
+            Res r = App.get().looks.get(e[0], Integer.parseInt(e[1]));
+            n.put(e[0], new Act(e[0], Integer.parseInt(e[1]), true, r));
+            if (r != null && r.action != null && r.action.parent != null)
+                open.add(new String[] {r.action.parent, String.valueOf(r.action.parentVer)});
+        }
+        nodes = n;
     }
 
     void show(Client c) {
         client = c;
-        List<Act> all = all();
-        Map<String, Act> byRes = new LinkedHashMap<String, Act>();
-        for (Act a : all)
-            byRes.put(a.p.res, a);
-        /* what's in the open category: actions whose parent it is; at the top, those whose parent isn't one of yours */
+        build();
+        /* what's in the open category, sorted as the game sorts it: categories first, then by name */
         List<Act> here = new ArrayList<Act>();
-        for (Act a : all) {
+        for (Act a : nodes.values()) {
             String par = a.parent();
-            boolean top = par == null || !byRes.containsKey(par);
-            if (at == null ? top : at.equals(par))
+            if (a.res == null && at != null)
+                continue; /* still loading: shown at the top until we know where it goes */
+            if (at == null ? par == null : at.equals(par))
                 here.add(a);
         }
         java.util.Collections.sort(here, (x, y) -> {
-            if (x.leaf() != y.leaf())
-                return x.leaf() ? 1 : -1; /* categories first */
-            return x.name().compareToIgnoreCase(y.name());
+            boolean xc = !x.leaf(), yc = !y.leaf();
+            if (xc != yc)
+                return xc ? -1 : 1;
+            return x.label().compareTo(y.label());
         });
         StringBuilder t = new StringBuilder("Actions");
         for (String s : trail) {
-            Act a = byRes.get(s);
-            t.append(" \u203a ").append(a == null ? Icons.pretty(s) : a.name());
+            Act a = nodes.get(s);
+            t.append(" \u203a ").append(a == null ? Icons.pretty(s) : a.label());
         }
         path.setText(t.toString());
         back.setAlpha(at == null ? 0.35f : 1f);
-        recent(byRes);
+        recent(nodes);
         body.removeAllViews();
-        if (all.isEmpty()) {
+        if (nodes.isEmpty()) {
             body.addView(Ui.label(getContext(), "The game hasn't sent your actions yet.", 13, Ui.TEXT2, false));
             return;
         }
@@ -151,7 +173,7 @@ final class ActionsPanel extends LinearLayout {
                 row.setOrientation(HORIZONTAL);
                 body.addView(row);
             }
-            row.addView(tile(here.get(i), byRes), new LayoutParams(0, Ui.dp(getContext(), 92), 1));
+            row.addView(tile(here.get(i), nodes), new LayoutParams(0, Ui.dp(getContext(), 92), 1));
         }
         for (int i = here.size() % cols; i != 0 && i < cols; i++)
             row.addView(new android.view.View(getContext()), new LayoutParams(0, Ui.dp(getContext(), 92), 1));
@@ -163,11 +185,11 @@ final class ActionsPanel extends LinearLayout {
         t.setOrientation(VERTICAL);
         t.setGravity(Gravity.CENTER);
         boolean cat = !a.leaf() && a.res != null;
-        t.setBackground(Ui.box(ctx, cat ? Ui.alpha(Ui.ACCENT, 40) : Ui.FIELD, a.p.enabled ? Ui.LINE : 0, 10));
-        t.setAlpha(a.p.enabled ? 1f : 0.45f);
+        t.setBackground(Ui.box(ctx, cat ? Ui.alpha(Ui.ACCENT, 40) : Ui.FIELD, a.enabled ? Ui.LINE : 0, 10));
+        t.setAlpha(a.enabled ? 1f : 0.45f);
         Bitmap icon = a.res == null ? null : CanvasGfx.bitmap(a.res.image());
         t.addView(new ThingsPanel.Pic(ctx, icon), new LayoutParams(Ui.dp(ctx, 42), Ui.dp(ctx, 42)));
-        TextView n = Ui.label(ctx, a.name() + (cat ? " \u203a" : ""), 12, Ui.TEXT, cat);
+        TextView n = Ui.label(ctx, a.label() + (cat ? " \u203a" : ""), 12, Ui.TEXT, cat);
         n.setGravity(Gravity.CENTER);
         n.setMaxLines(2);
         n.setPadding(Ui.dp(ctx, 4), Ui.dp(ctx, 4), Ui.dp(ctx, 4), 0);
@@ -178,14 +200,14 @@ final class ActionsPanel extends LinearLayout {
             if (a.leaf())
                 use(a);
             else {
-                trail.add(a.p.res);
-                at = a.p.res;
+                trail.add(a.name);
+                at = a.name;
                 show(client);
             }
         });
         t.setOnLongClickListener(v -> {
             String d = a.res != null && a.res.pagina != null ? a.res.pagina : "No description.";
-            new AlertDialog.Builder(getContext()).setTitle(a.name()).setMessage(strip(d)).setPositiveButton("Close", null).show();
+            new AlertDialog.Builder(getContext()).setTitle(a.label()).setMessage(strip(d)).setPositiveButton("Close", null).show();
             return true;
         });
         LinearLayout wrap = new LinearLayout(ctx);
@@ -201,8 +223,8 @@ final class ActionsPanel extends LinearLayout {
 
     private void use(Act a) {
         client.act(a.res.action.ad);
-        remember(a.p.res);
-        listener.used(a.name());
+        remember(a.name);
+        listener.used(a.label());
     }
 
     private void up() {
@@ -234,7 +256,7 @@ final class ActionsPanel extends LinearLayout {
             final Act a = byRes.get(s);
             if (a == null || !a.leaf())
                 continue;
-            Button b = Ui.button(getContext(), a.name(), true);
+            Button b = Ui.button(getContext(), a.label(), true);
             b.setTextSize(13);
             b.setPadding(Ui.dp(getContext(), 12), 0, Ui.dp(getContext(), 12), 0);
             b.setOnClickListener(v -> use(a));

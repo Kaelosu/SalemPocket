@@ -36,7 +36,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private AlertDialog menuDialog;
     private Panels.Menu shownMenu;
     private final Handler tick = new Handler(Looper.getMainLooper());
-    private int lastGen = -1;
+    private int lastGen = -1, lastPag = -1;
     private boolean plain;
     /* moving with the stick, and the nearest thing to use */
     private Joystick stick;
@@ -412,9 +412,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         @Override
         public void run() {
             int g = App.get().looks.generation;
-            if (g != lastGen) {
+            Client c = App.get().client;
+            int pv = c == null ? 0 : c.world.paginaeVersion;
+            if (g != lastGen || pv != lastPag) {
                 lastGen = g;
+                lastPag = pv;
                 panels();
+                /* icons and categories arriving: the action menu fills in */
+                if (c != null && actionsPanel.getVisibility() == View.VISIBLE)
+                    actionsPanel.show(c);
             }
             tick.postDelayed(this, 700);
         }
@@ -518,8 +524,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             add("Nothing to use nearby.");
             return;
         }
-        if (c.panels().hand != null)
+        if (c.panels().hand != null) {
             c.useHeldOn(g);
+            return;
+        }
+        /* the part nearest you (a house's door, a mine's entrance): some things only answer to the right part */
+        salempocket.core.Coord me = c.where();
+        salempocket.core.Scene3.Hit part = world3d != null && me != null ? world3d.scene.nearestPart(g.id, me.x, me.y) : null;
+        if (part != null)
+            c.interact(g, part.part, part.at);
         else
             c.interact(g);
     }

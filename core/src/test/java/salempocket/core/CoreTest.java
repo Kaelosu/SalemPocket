@@ -553,8 +553,9 @@ public class CoreTest {
         c.clickGob(s.world.gob(900));
         c.craft(true);
         c.cancelCursor();
+        c.interact(s.world.gob(900), 16, new Coord(1310, 1440));
         for (String w : new String[] {"50 act [dig]", "51 set [2]", "4 click [(0, 0), (1300, 1450), 1, 0, 0, 900, (1300, 1450), 0, -1]", "52 make [1]",
-            "4 click [(0, 0), (1400, 1500), 3, 0]"})
+            "4 click [(0, 0), (1400, 1500), 3, 0]", "4 click [(0, 0), (1310, 1440), 3, 0, 0, 900, (1300, 1450), 0, 16]"})
             check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
         c.peekMenu(c.panels().inventory.at(new Coord(3, 0)));
         check(waitFor(() -> f.wdgmsgs().contains("31 iact [(0, 0)]"), 2000), "an item's options asked for");

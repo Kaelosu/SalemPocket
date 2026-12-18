@@ -243,9 +243,18 @@ public final class Client implements Session.Listener {
 
     /** Right-clicks an object (interact: open, pick, talk...), as the desktop client does. */
     public synchronized void interact(World.Gob g) {
+        interact(g, -1, g.rc);
+    }
+
+    /**
+     * Right-clicks a part of an object (`part`: the mesh id that was clicked, as the desktop sends it; a house's door,
+     * a mine's entrance) at a place: some things only answer when the right part is clicked.
+     */
+    public synchronized void interact(World.Gob g, int part, Coord at) {
         if (mapview < 0)
             return;
-        session.wdgmsg(mapview, "click", new Coord(0, 0), g.rc, 3, 0, 0, (int) g.id, g.rc, 0, -1);
+        trace("use " + g.id + " " + world.resName(g.resId) + " part " + part);
+        session.wdgmsg(mapview, "click", new Coord(0, 0), at, 3, 0, 0, (int) g.id, g.rc, 0, part);
     }
 
     /* ---------------------------------------------------------------- your things */
@@ -653,8 +662,12 @@ public final class Client implements Session.Listener {
 
     /** A left click on something, for actions that want a target (attacks, lifting, digging at a spot). */
     public synchronized void clickGob(World.Gob g) {
+        clickGob(g, -1, g.rc);
+    }
+
+    public synchronized void clickGob(World.Gob g, int part, Coord at) {
         if (mapview >= 0)
-            session.wdgmsg(mapview, "click", new Coord(0, 0), g.rc, 1, 0, 0, (int) g.id, g.rc, 0, -1);
+            session.wdgmsg(mapview, "click", new Coord(0, 0), at, 1, 0, 0, (int) g.id, g.rc, 0, part);
     }
 
     /** A left click on the ground at a place. */

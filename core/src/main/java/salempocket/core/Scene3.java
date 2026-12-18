@@ -153,6 +153,8 @@ public final class Scene3 {
         public final Res matRes;
         public final float[] xf;
         public final long gob;
+        /** Which part of the object it is (its mesh's id, -1 if none): a click says which part it hit (a house's door). */
+        public int partId = -1;
 
         Part(Model.Geom geom, short[] idx, Model.Mat mat, Res matRes, float[] xf, long gob) {
             this.geom = geom;
@@ -161,6 +163,11 @@ public final class Scene3 {
             this.matRes = matRes;
             this.xf = xf;
             this.gob = gob;
+        }
+
+        Part id(int id) {
+            partId = id;
+            return this;
         }
     }
 
@@ -316,7 +323,7 @@ public final class Scene3 {
                 float s = g.sdt != null && g.sdt.length > 0 ? (g.sdt[0] & 0xff) / 100f : 1;
                 float[] sx = s == 1 ? xf : M4.mul(xf, M4.scale(s, s, s));
                 for (Model.Mesh me : m.staticMeshes(0xffff0000))
-                    add(f, new Part(m.geom(), me.idx, me.mat, r, sx, g.id));
+                    add(f, new Part(m.geom(), me.idx, me.mat, r, sx, g.id).id(me.id));
                 for (int i = 0; i < 6; i++)
                     bounds[i] *= s;
                 break;
@@ -331,7 +338,7 @@ public final class Scene3 {
             default: {
                 int fl = Model.spriteFlags(g.sdt);
                 for (Model.Mesh me : m.staticMeshes(fl))
-                    add(f, new Part(m.geom(), me.idx, me.mat, r, xf, g.id));
+                    add(f, new Part(m.geom(), me.idx, me.mat, r, xf, g.id).id(me.id));
                 for (Model.Link l : m.links) {
                     Res mr = looks.get(l.mesh, l.meshVer), tr = looks.get(l.mat, l.matVer);
                     Model mm = Model.of(mr), tm = Model.of(tr);
@@ -350,7 +357,7 @@ public final class Scene3 {
                             break;
                         }
                     if (me != null && ma != null) {
-                        add(f, new Part(mm.geom(), me.idx, ma, tr, xf, g.id));
+                        add(f, new Part(mm.geom(), me.idx, ma, tr, xf, g.id).id(me.id));
                         for (int i = 0; i < 3; i++) {
                             bounds[i] = Math.min(bounds[i], mm.bounds[i]);
                             bounds[i + 3] = Math.max(bounds[i + 3], mm.bounds[i + 3]);
@@ -600,7 +607,7 @@ public final class Scene3 {
                 if (tm == null)
                     continue;
                 for (Model.Mat ma : sorted(tm.mats))
-                    add(f, new Part(geom, me.idx, ma, tr, xf, g.id));
+                    add(f, new Part(geom, me.idx, ma, tr, xf, g.id).id(me.id));
                 any = true;
             }
             bounds = grow(bounds, mm.bounds);
@@ -624,7 +631,7 @@ public final class Scene3 {
                     continue;
                 float[] exf = M4.mul(M4.mul(xf, at), M4.xlate(e.off[0], e.off[1], e.off[2]));
                 for (Model.Mesh me : em.staticMeshes(0xffff0000))
-                    add(f, new Part(em.geom(), me.idx, me.mat, er, exf, g.id));
+                    add(f, new Part(em.geom(), me.idx, me.mat, er, exf, g.id).id(me.id));
             }
         }
         if (bounds == null)
@@ -801,8 +808,28 @@ public final class Scene3 {
      * through; if none, the nearest whose box it goes through (boxes of small things made bigger, for fingers).
      */
     public World.Gob pick(float sx, float sy, long skip) {
+        Hit h = hit(sx, sy, skip);
+        return h == null ? null : h.gob;
+    }
+
+    /** What a tap hit: the object, which part of it (its mesh id, or -1), and where (game units). */
+    public static final class Hit {
+        public final World.Gob gob;
+        public final int part;
+        public final Coord at;
+
+        Hit(World.Gob gob, int part, Coord at) {
+            this.gob = gob;
+            this.part = part;
+            this.at = at;
+        }
+    }
+
+    public Hit hit(float sx, float sy, long skip) {
         float[][] r = ray(sx, sy);
         long best = -1, boxBest = -1;
+        int bestPart = -1;
+        float[] bestAt = null;
         float bt = Float.MAX_VALUE, boxT = Float.MAX_VALUE;
         Map<Long, List<Part>> parts = lastParts;
         for (Map.Entry<Long, float[][]> e : lastPlaced.entrySet()) {
@@ -840,11 +867,70 @@ public final class Scene3 {
                 if (th < bt) {
                     bt = th;
                     best = e.getKey();
+                    bestPart = pt.partId;
+                    bestAt = new float[] {r[0][0] + r[1][0] * th, r[0][1] + r[1][1] * th};
                 }
             }
         }
         long id = best >= 0 ? best : boxBest;
-        return id < 0 ? null : world.gob(id);
+        World.Gob g = id < 0 ? null : world.gob(id);
+        if (g == null)
+            return null;
+        if (best < 0)
+            return new Hit(g, -1, g.rc);
+        /* triangles hit in a part's own space: the distance along the ray is the same in GL space (rigid moves);
+           scaled trees are near enough for a click's place */
+        return new Hit(g, bestPart, new Coord(Math.round(bestAt[0]), Math.round(-bestAt[1])));
+    }
+
+    /**
+     * For the "use" button, which has no tap to say which part: of an object's parts that have an id (a house's door,
+     * a mine's hole...), the one nearest to a place (yours), with its middle (game units). Null if none has an id.
+     */
+    public Hit nearestPart(long gob, double fx, double fy) {
+        List<Part> pl = lastParts.get(gob);
+        World.Gob g = world.gob(gob);
+        if (g == null)
+            return null;
+        if (pl == null) {
+            /* not drawn lately (the flat map is showing): its parts worked out just for this */
+            long now = System.currentTimeMillis();
+            double[] p = g.pos(now);
+            float z = height(p[0], p[1]) + g.zoff;
+            float[] xf = M4.mul(M4.xlate((float) p[0], (float) -p[1], z), M4.rot(0, 0, 1, (float) -g.angle));
+            Frame tmp = new Frame();
+            Map<Long, float[][]> keep = placed;
+            placed = new HashMap<Long, float[][]>();
+            object(tmp, g, xf, p, now);
+            placed = keep;
+            pl = new ArrayList<Part>(tmp.solid);
+            pl.addAll(tmp.late);
+        }
+        Hit best = null;
+        double bd = Double.MAX_VALUE;
+        for (Part p : pl) {
+            if (p.partId < 0)
+                continue;
+            double sx = 0, sy = 0;
+            int n = 0;
+            for (int k = 0; k < p.idx.length; k += 3) {
+                int v = p.idx[k] & 0xffff;
+                float[] w = M4.apply(p.xf, p.geom.pos[v * 3], p.geom.pos[v * 3 + 1], p.geom.pos[v * 3 + 2], 1);
+                sx += w[0];
+                sy += -w[1];
+                n++;
+            }
+            if (n == 0)
+                continue;
+            sx /= n;
+            sy /= n;
+            double d = Math.hypot(sx - fx, sy - fy);
+            if (d < bd) {
+                bd = d;
+                best = new Hit(g, p.partId, new Coord((int) Math.round(sx), (int) Math.round(sy)));
+            }
+        }
+        return best;
     }
 
     /** Where a line first enters a box (min x, y, z, max x, y, z), or MAX_VALUE if it misses. */
