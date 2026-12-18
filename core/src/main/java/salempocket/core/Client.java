@@ -513,8 +513,11 @@ public final class Client implements Session.Listener {
 
     /** Picks an item up onto your cursor (as a left click on it does); with something held, they swap or stack. */
     public synchronized void take(Panels.Item it) {
-        if (panels.item(it.id) != null)
-            session.wdgmsg(it.id, "take", new Coord(0, 0));
+        if (panels.item(it.id) == null)
+            return;
+        if (cursor != null)
+            trace("item " + it.id + " " + world.resName(it.resId) + " tapped with " + cursor);
+        session.wdgmsg(it.id, "take", new Coord(0, 0));
     }
 
     /** Moves an item to the other place it can go: between your inventory and an open container (shift-click). */
