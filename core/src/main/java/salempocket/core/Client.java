@@ -38,6 +38,12 @@ public final class Client implements Session.Listener {
 
         /** The right-click menu opened (its options), or closed (null). */
         void menu(Panels.Menu menu);
+
+        /** Speed, humours, crafting window or progress changed: read them again. */
+        void status();
+
+        /** An item's own menu options, asked for with {@link Client#peekMenu}. */
+        void itemOptions(int item, List<String> options);
     }
 
     /** What a login gives: the account, the cookie for the game server and, if asked for, a token for next time. */
@@ -474,7 +480,7 @@ public final class Client implements Session.Listener {
         try {
             if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
                 if (t.equals("sm")) {
-                    if (!autoChoose(panels.menu))
+                    if (!autoChoose(panels.menu) && !peekCatch(panels.menu))
                         events.menu(panels.menu);
                 }
                 else
@@ -507,9 +513,207 @@ public final class Client implements Session.Listener {
                     world.want(mapCentre, 1);
                 events.inGame();
                 break;
+            case "scm":
+                menugrid = id;
+                break;
+            case "frv":
+                fightview = id;
+                foes.clear();
+                foe = -1;
+                events.status();
+                break;
+            case "speedget":
+                speedget = id;
+                speed = cargs.length > 0 ? Panels.num(cargs[0]) : 0;
+                speedMax = cargs.length > 1 ? Panels.num(cargs[1]) : 3;
+                events.status();
+                break;
+            case "make": {
+                Make mk = new Make(id, cargs.length > 0 ? String.valueOf(cargs[0]) : "Crafting");
+                make = mk;
+                events.status();
+                break;
+            }
             default:
                 break;
         }
+    }
+
+    /* ---------------------------------------------------------------- actions, speed, humours, crafting */
+
+    private int menugrid = -1, speedget = -1, fightview = -1;
+    /** The cursor an action put on (a resource name like "gfx/hud/curs/dig"), or null: then taps on the world are aimed. */
+    private volatile String cursor;
+    /** Whom you're fighting, and the one you're facing. */
+    private final java.util.Set<Long> foes = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<Long>());
+    private volatile long foe = -1;
+
+    public String cursor() {
+        return cursor;
+    }
+
+    /** The ones you're fighting (object ids); empty when not fighting. */
+    public List<Long> foes() {
+        synchronized (foes) {
+            return new ArrayList<Long>(foes);
+        }
+    }
+
+    public long foe() {
+        return foe;
+    }
+    private volatile int speed = -1, speedMax = 3;
+    /** Humours: hard and soft values (thousandths), madness; and crafting progress (percent, -1 for none). */
+    private final int[] hardT = new int[4], softT = new int[4];
+    private volatile int insanity, progress = -1, weight = -1;
+    private volatile boolean tempers;
+
+    /** A recipe window: what goes in and what comes out (resource ids and counts). */
+    public static final class Make {
+        public final int id;
+        public final String name;
+        public List<int[]> inputs = new ArrayList<int[]>(), outputs = new ArrayList<int[]>();
+
+        Make(int id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+    }
+
+    private volatile Make make;
+
+    /** The recipe window that's open, or null. */
+    public Make make() {
+        return make;
+    }
+
+    /** Crafts once (or as many as you can). */
+    public synchronized void craft(boolean all) {
+        Make m = make;
+        if (m != null)
+            session.wdgmsg(m.id, "make", all ? 1 : 0);
+    }
+
+    public synchronized void closeMake() {
+        Make m = make;
+        if (m != null)
+            session.wdgmsg(m.id, "close");
+    }
+
+    /** Your speed setting (0 crawl, 1 walk, 2 run, 3 sprint), the highest you may use now; -1 before the game says. */
+    public int speed() {
+        return speed;
+    }
+
+    public int speedMax() {
+        return speedMax;
+    }
+
+    public synchronized void setSpeed(int s) {
+        if (speedget >= 0)
+            session.wdgmsg(speedget, "set", s);
+    }
+
+    /** The four humours (blood, phlegm, yellow bile, black bile): hard, soft and most, as numbers (not thousandths); null before the game says. */
+    public float[][] humours() {
+        if (!tempers)
+            return null;
+        String[] an = {"blood", "phlegm", "ybile", "bbile"};
+        float[][] r = new float[4][3];
+        for (int i = 0; i < 4; i++) {
+            int[] a = world.attr(an[i]);
+            r[i][0] = hardT[i] / 1000f;
+            r[i][1] = softT[i] / 1000f;
+            r[i][2] = a == null ? 0 : a[1] / 1000f;
+        }
+        return r;
+    }
+
+    public int insanity() {
+        return insanity;
+    }
+
+    /** Progress of what you're doing (percent), or -1. */
+    public int progress() {
+        return progress;
+    }
+
+    /** How much you carry (the game's number), or -1. */
+    public int weight() {
+        return weight;
+    }
+
+    /** Uses an action from the game's action menu (what its button sends). */
+    public synchronized void act(String... ad) {
+        if (menugrid < 0 || ad == null || ad.length == 0)
+            return;
+        trace("act " + java.util.Arrays.toString(ad));
+        session.wdgmsg(menugrid, "act", (Object[]) ad);
+    }
+
+    /** A left click on something, for actions that want a target (attacks, lifting, digging at a spot). */
+    public synchronized void clickGob(World.Gob g) {
+        if (mapview >= 0)
+            session.wdgmsg(mapview, "click", new Coord(0, 0), g.rc, 1, 0, 0, (int) g.id, g.rc, 0, -1);
+    }
+
+    /** A left click on the ground at a place. */
+    public synchronized void clickGround(Coord at) {
+        walk(at);
+    }
+
+    /** A right click where you stand: drops whatever the last action put on your cursor (as on the desktop). */
+    public synchronized void cancelCursor() {
+        Coord at = where();
+        if (mapview >= 0 && at != null)
+            session.wdgmsg(mapview, "click", new Coord(0, 0), at, 3, 0);
+    }
+
+    /* ---------------------------------------------------------------- an item's own menu, shown in place */
+
+    private volatile int peekItem = -1;
+    private volatile Panels.Menu peeked;
+    private long peekUntil;
+
+    /**
+     * Asks for an item's own menu (eat, study, split...) without showing it as a menu: the options come with
+     * {@link Events#itemOptions}. Answer with {@link #choosePeeked} or close it with {@link #closePeeked}.
+     */
+    public synchronized void peekMenu(Panels.Item it) {
+        closePeeked();
+        if (panels.item(it.id) == null)
+            return;
+        peekItem = it.id;
+        peekUntil = System.currentTimeMillis() + 3000;
+        session.wdgmsg(it.id, "iact", new Coord(0, 0));
+    }
+
+    public synchronized void choosePeeked(int option) {
+        Panels.Menu m = peeked;
+        if (m != null && panels.menu == m) {
+            session.wdgmsg(m.id, "cl", option, 0);
+            panels.menu = null;
+        }
+        peeked = null;
+        peekItem = -1;
+    }
+
+    public synchronized void closePeeked() {
+        Panels.Menu m = peeked;
+        if (m != null && panels.menu == m) {
+            session.wdgmsg(m.id, "cl", -1);
+            panels.menu = null;
+        }
+        peeked = null;
+        peekItem = -1;
+    }
+
+    private boolean peekCatch(Panels.Menu m) {
+        if (peekItem < 0 || System.currentTimeMillis() > peekUntil)
+            return false;
+        peeked = m;
+        events.itemOptions(peekItem, m.options);
+        return true;
     }
 
     @Override
@@ -531,6 +735,47 @@ public final class Client implements Session.Listener {
             events.characters(new ArrayList<String>(chars));
         } else if (id == mapview && name.equals("move") && args.length > 0 && args[0] instanceof Coord) {
             mapCentre = (Coord) args[0];
+        } else if (name.equals("curs") && (id == mapview || id == gameui || id == 0)) {
+            cursor = args.length > 0 && args[0] instanceof String ? (String) args[0] : null;
+            events.status();
+        } else if (fightview >= 0 && id == fightview) {
+            if (name.equals("new") && args.length > 0)
+                foes.add(Panels.num(args[0]) & 0xffffffffL);
+            else if (name.equals("del") && args.length > 0)
+                foes.remove(Panels.num(args[0]) & 0xffffffffL);
+            else if (name.equals("cur"))
+                foe = args.length > 0 ? Panels.num(args[0]) & 0xffffffffL : -1;
+            events.status();
+        } else if (id == gameui && (name.equals("stm") || name.equals("htm")) && args.length >= 4) {
+            int[] t = name.equals("stm") ? softT : hardT;
+            for (int i = 0; i < 4; i++)
+                t[i] = Panels.num(args[i]);
+            tempers = true;
+            events.status();
+        } else if (id == gameui && name.equals("ins") && args.length > 0) {
+            insanity = Panels.num(args[0]);
+            events.status();
+        } else if (id == gameui && name.equals("prog")) {
+            progress = args.length > 0 ? Panels.num(args[0]) : -1;
+            events.status();
+        } else if (id == gameui && name.equals("weight") && args.length > 0) {
+            weight = Panels.num(args[0]);
+            events.status();
+        } else if (id == speedget && (name.equals("cur") || name.equals("max")) && args.length > 0) {
+            if (name.equals("cur"))
+                speed = Panels.num(args[0]);
+            else
+                speedMax = Panels.num(args[0]);
+            events.status();
+        } else if (make != null && id == make.id && (name.equals("inpop") || name.equals("opop"))) {
+            List<int[]> l = new ArrayList<int[]>();
+            for (int i = 0; i + 1 < args.length; i += 2)
+                l.add(new int[] {Panels.num(args[i]), Panels.num(args[i + 1])});
+            if (name.equals("inpop"))
+                make.inputs = l;
+            else
+                make.outputs = l;
+            events.status();
         } else if (id == gameui && (name.equals("err") || name.equals("msg")) && args.length > 0) {
             say(String.valueOf(args[0]));
         } else if (name.equals("msg") && args.length > 0 && args[0] instanceof String && isChat(id)) {
@@ -568,6 +813,22 @@ public final class Client implements Session.Listener {
             charlist = -1;
         if (id == mapview)
             mapview = -1;
+        if (id == speedget)
+            speedget = -1;
+        if (id == fightview) {
+            fightview = -1;
+            foes.clear();
+            foe = -1;
+            events.status();
+        }
+        if (id == menugrid)
+            menugrid = -1;
+        if (make != null && id == make.id) {
+            make = null;
+            events.status();
+        }
+        if (peeked != null && id == peeked.id)
+            peeked = null;
         if (id == gameui)
             gameui = -1;
     }

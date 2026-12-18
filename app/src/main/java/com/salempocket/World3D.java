@@ -116,6 +116,17 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
         if (c == null)
             return;
         World.Gob g = scene.pick(x, y, c.player());
+        if (c.cursor() != null) {
+            /* an action is waiting for its target: the tap aims it (a thing, or a spot on the ground) */
+            if (g != null)
+                c.clickGob(g);
+            else {
+                Coord to = scene.groundAt(x, y);
+                if (to != null)
+                    c.clickGround(to);
+            }
+            return;
+        }
         if (g != null) {
             selected = g.id;
             String res = c.world.resName(g.resId);

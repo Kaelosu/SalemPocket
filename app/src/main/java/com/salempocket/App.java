@@ -93,4 +93,22 @@ public class App extends Application implements Client.Events {
                 s.menu(m);
         });
     }
+
+    @Override
+    public void status() {
+        main.post(() -> {
+            Client.Events s = screen;
+            if (s != null)
+                s.status();
+        });
+    }
+
+    @Override
+    public void itemOptions(final int item, final List<String> options) {
+        main.post(() -> {
+            Client.Events s = screen;
+            if (s != null)
+                s.itemOptions(item, options);
+        });
+    }
 }

@@ -308,6 +308,11 @@ public final class MapPainter {
         }
     }
 
+    /** A height difference across one tile at least this big is a cliff (game units; a tile is 11 wide). */
+    public static final int CLIFF = 16;
+    /** The texture cliffs are painted with. */
+    static final String ROCK = "gfx/tiles/mountain";
+
     /** Tiles per side of a kept map picture (a grid is 4 x 4 of them). */
     public static final int CHUNK = 25;
     /** At most this many map pictures are made per frame (the rest show their old picture until their turn). */
@@ -454,6 +459,22 @@ public final class MapPainter {
                         g.image(e, x, y, det, det);
                     if (c != null)
                         g.image(c, x, y, det, det);
+                }
+                /* a cliff: the ground drops more than a tile's worth here: painted as rock, not stretched grass */
+                int z0 = ts.z(tx, ty, 0), z1 = ts.z(tx + 1, ty, z0), z2 = ts.z(tx, ty + 1, z0), z3 = ts.z(tx + 1, ty + 1, z0);
+                int drop = Math.max(Math.max(z0, z1), Math.max(z2, z3)) - Math.min(Math.min(z0, z1), Math.min(z2, z3));
+                if (drop >= CLIFF) {
+                    Res rock = looks.get(ROCK);
+                    Res.Tile rt = rock == null ? null : rock.ground(Res.hash(tx, ty, 77));
+                    if (rock == null && looks.failure(ROCK) == null)
+                        complete = false;
+                    if (rt == null || !g.image(rt, x, y, det, det))
+                        g.rect(x, y, det, det, 0xff6b6156);
+                    /* darker the steeper, with streaks down the face */
+                    int a = Math.min(150, 50 + drop * 2);
+                    g.rect(x, y, det, det, a << 24);
+                    for (int k = 1; k < 4; k++)
+                        g.rect(x + det * k / 4f, y, Math.max(1, det / 16f), det, 0x30000000);
                 }
                 /* the game's water textures are the bottom: the surface goes over them */
                 int tint = waterTint(ts.world.tileset(t));

@@ -93,6 +93,15 @@ final class MapScreen extends View {
             return;
         long now = System.currentTimeMillis();
         World.Gob g = painter.pick(c.world, x, y, 22 * density, now);
+        if (c.cursor() != null) {
+            /* an action is waiting for its target: the tap aims it */
+            if (g != null && g.id != c.player())
+                c.clickGob(g);
+            else
+                c.clickGround(painter.toWorld(x, y));
+            invalidate();
+            return;
+        }
         if (g != null && g.id != c.player()) {
             selected = g.id;
             String name = MapPainter.shortName(c.world.resName(g.resId));

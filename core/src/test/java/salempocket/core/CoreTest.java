@@ -310,7 +310,7 @@ public class CoreTest {
         final List<List<String>> charLists = new CopyOnWriteArrayList<List<String>>();
         final List<String> said = new CopyOnWriteArrayList<String>();
         final boolean[] inGame = {false};
-        final int[] panelNews = {0};
+        final int[] panelNews = {0}, statusNews = {0};
         final List<String> menus = new CopyOnWriteArrayList<String>();
         Client.Events ev = new Client.Events() {
             public void characters(List<String> names) {
@@ -335,6 +335,14 @@ public class CoreTest {
 
             public void menu(Panels.Menu m) {
                 menus.add(m == null ? "closed" : String.join("|", m.options));
+            }
+
+            public void status() {
+                statusNews[0]++;
+            }
+
+            public void itemOptions(int item, List<String> options) {
+                menus.add("options of " + item + ": " + String.join("|", options));
             }
         };
         byte[] cookie = new byte[32];
@@ -512,10 +520,54 @@ public class CoreTest {
         check(menus.size() == before && c.menu() == null, "without showing it");
         f.rel(39, newwdg(41, "sm", 3, new Object[] {new Coord(-1, -1)}, "Eat"));
         check(waitFor(() -> menus.contains("Eat"), 2000), "the next menu shows as usual");
+
+        System.out.println("G13. actions, speed, humours, aiming, crafting, fighting, an item's own options");
+        Msg pag = new Msg(Msg.RMSG_PAGINAE);
+        pag.adduint8('+').addstring("paginae/act/dig").adduint16(1).adduint8(0);
+        pag.adduint8('+').addstring("paginae/atk/bullrun").adduint16(1).adduint8('!').adduint8(0);
+        pag.adduint8('+').addstring("paginae/act/old").adduint16(1).adduint8(0);
+        pag.adduint8('-').addstring("paginae/act/old").adduint16(1);
+        Msg ca = new Msg(Msg.RMSG_CATTR);
+        for (String an : new String[] {"blood", "phlegm", "ybile", "bbile"})
+            ca.addstring(an).addint32(5000).addint32(6000);
+        f.rel(40, pag, ca, newwdg(50, "scm", 3, new Object[] {"menu"}), newwdg(51, "speedget", 3, new Object[] {new Coord(0, 0)}, 1, 2),
+              wdgmsg(3, "stm", 1000, 2000, 3000, 4000), wdgmsg(3, "htm", 500, 1500, 2500, 3500),
+              newwdg(52, "make", 3, new Object[] {"craft"}, "Board"), wdgmsg(52, "inpop", 20, 1, 21, 2), wdgmsg(52, "opop", 20, 1),
+              wdgmsg(4, "curs", "gfx/hud/curs/dig", 1), newwdg(53, "frv", 3, new Object[] {"fight"}), wdgmsg(53, "new", 901, 0),
+              wdgmsg(53, "cur", 901));
+        /* seq 40-52 */
+        check(waitFor(() -> c.foe() == 901, 3000), "it all arrived");
+        List<World.Pagina> pgs = s.world.paginae();
+        check(pgs.size() == 2 && pgs.get(0).res.equals("paginae/act/dig") && pgs.get(0).enabled && !pgs.get(1).enabled,
+              "your actions: dig, and bullrun (not usable now); one given and taken away");
+        float[][] hm = c.humours();
+        check(hm != null && hm[0][0] == 0.5f && hm[0][1] == 1f && hm[3][2] == 6f, "humours: hard, soft and most for each");
+        check(c.speed() == 1 && c.speedMax() == 2, "speed: walking, may run");
+        check("gfx/hud/curs/dig".equals(c.cursor()), "the dig cursor is on: taps aim it");
+        check(c.make() != null && c.make().name.equals("Board") && c.make().inputs.size() == 2 && c.make().outputs.get(0)[0] == 20,
+              "the recipe: what goes in and what comes out");
+        check(c.foes().equals(Arrays.asList(901L)), "fighting the deer");
+        check(statusNews[0] > 0, "the screen was told");
+        c.act("dig");
+        c.setSpeed(2);
+        c.clickGob(s.world.gob(900));
+        c.craft(true);
+        c.cancelCursor();
+        for (String w : new String[] {"50 act [dig]", "51 set [2]", "4 click [(0, 0), (1300, 1450), 1, 0, 0, 900, (1300, 1450), 0, -1]", "52 make [1]",
+            "4 click [(0, 0), (1400, 1500), 3, 0]"})
+            check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
+        c.peekMenu(c.panels().inventory.at(new Coord(3, 0)));
+        check(waitFor(() -> f.wdgmsgs().contains("31 iact [(0, 0)]"), 2000), "an item's options asked for");
+        f.rel(53, newwdg(54, "sm", 3, new Object[] {new Coord(-1, -1)}, "Eat", "Study"), wdgmsg(4, "curs"), wdgmsg(53, "del", 901),
+              dst(52));
+        check(waitFor(() -> menus.contains("options of 31: Eat|Study"), 2000) && !menus.contains("Eat|Study"), "they come as the item's options, not as a menu");
+        c.choosePeeked(1);
+        check(waitFor(() -> f.wdgmsgs().contains("54 cl [1, 0]"), 2000), "\"Study\" chosen");
+        check(waitFor(() -> c.cursor() == null && c.foes().isEmpty() && c.make() == null, 2000), "cursor back to normal, the fight and the recipe over");
         texturedMap(dir, s);
 
         System.out.println("G8. logging out");
-        f.rel(40, wdgmsg(3, "err", "You are too tired."));
+        f.rel(57, wdgmsg(3, "err", "You are too tired."));
         check(waitFor(() -> said.contains("You are too tired."), 2000), "an error message shown");
         c.logout();
         check(waitFor(() -> !f.of(Session.MSG_CLOSE).isEmpty(), 3000), "the server is told");

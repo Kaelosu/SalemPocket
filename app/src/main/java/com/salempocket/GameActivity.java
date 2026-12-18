@@ -22,7 +22,7 @@ import salempocket.core.Panels;
 import salempocket.core.World;
 
 /** In the game: the map fills the screen, with a status line, the game's messages and a few buttons over it. */
-public class GameActivity extends Activity implements Client.Events, MapScreen.Listener, ThingsPanel.Listener {
+public class GameActivity extends Activity implements Client.Events, MapScreen.Listener, ThingsPanel.Listener, ActionsPanel.Listener {
     private MapScreen map;
     private World3D world3d;
     /** The 3D view (the default, like the desktop) or the flat map. */
@@ -43,12 +43,19 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private volatile float stickX, stickY;
     private volatile boolean stickOn;
     private long lastWalk;
+    private boolean walked;
     private double lastDirX, lastDirY;
     private Button use;
     private TextView useLabel;
     private World.Gob useTarget;
     private int useIndex;
     private final List<View> controls = new java.util.ArrayList<View>();
+    private HumoursView humours;
+    private LinearLayout speedBar, craftCard, combatBar, combatButtons;
+    private TextView armed, craftText, combatText;
+    private LinearLayout craftIn, craftOut;
+    private ActionsPanel actionsPanel;
+    private android.widget.ProgressBar craftProg;
     /** How far the "use" button reaches (game units: five tiles). */
     static final double USE_RANGE = 55;
 
@@ -86,9 +93,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         messages.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         messages.setVisibility(View.GONE);
         messages.setMaxLines(4);
-        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                   Gravity.BOTTOM);
-        mp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 172), Ui.dp(this, 190));
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Ui.dp(this, 250), FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                   Gravity.TOP | Gravity.LEFT);
+        mp.setMargins(Ui.dp(this, 10), Ui.dp(this, 194), 0, 0);
         root.addView(messages, mp);
 
         /* what's on your cursor, under the status line */
@@ -126,6 +133,119 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         tp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
         things.setElevation(Ui.dp(this, 8));
         root.addView(things, tp);
+
+        actionsPanel = new ActionsPanel(this, this);
+        actionsPanel.setVisibility(View.GONE);
+        actionsPanel.setElevation(Ui.dp(this, 8));
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                   (int) (getResources().getDisplayMetrics().heightPixels * 0.6), Gravity.BOTTOM);
+        ap.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
+        root.addView(actionsPanel, ap);
+
+        /* a recipe being made: what goes in, what comes out, Craft / Craft all */
+        craftCard = new LinearLayout(this);
+        craftCard.setOrientation(LinearLayout.VERTICAL);
+        craftCard.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 248), Ui.ACCENT, 16));
+        craftCard.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 12));
+        craftCard.setElevation(Ui.dp(this, 8));
+        craftText = Ui.label(this, "", 17, Ui.TEXT, true);
+        craftCard.addView(craftText);
+        craftCard.addView(Ui.label(this, "Needs", 12, Ui.TEXT2, false));
+        craftIn = new LinearLayout(this);
+        craftIn.setOrientation(LinearLayout.HORIZONTAL);
+        craftCard.addView(craftIn);
+        craftCard.addView(Ui.label(this, "Makes", 12, Ui.TEXT2, false));
+        craftOut = new LinearLayout(this);
+        craftOut.setOrientation(LinearLayout.HORIZONTAL);
+        craftCard.addView(craftOut);
+        craftProg = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        craftProg.setMax(100);
+        craftProg.setVisibility(View.GONE);
+        craftCard.addView(craftProg, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 10)));
+        LinearLayout cr = new LinearLayout(this);
+        cr.setOrientation(LinearLayout.HORIZONTAL);
+        cr.setPadding(0, Ui.dp(this, 10), 0, 0);
+        Button c1 = Ui.button(this, "Craft", true), ca = Ui.button(this, "Craft all", false), cx = Ui.button(this, "Close", false);
+        c1.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.craft(false);
+        });
+        ca.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.craft(true);
+        });
+        cx.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.closeMake();
+        });
+        for (Button bt : new Button[] {c1, ca, cx}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1);
+            lp.setMargins(0, 0, Ui.dp(this, 6), 0);
+            cr.addView(bt, lp);
+        }
+        craftCard.addView(cr);
+        craftCard.setVisibility(View.GONE);
+        FrameLayout.LayoutParams ccp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.BOTTOM);
+        ccp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
+        root.addView(craftCard, ccp);
+
+        /* the humours, top left: tap for the numbers */
+        humours = new HumoursView(this);
+        humours.setOnClickListener(v -> {
+            Client c = App.get().client;
+            new AlertDialog.Builder(this).setTitle("Humours").setMessage(humours.details(c == null ? 0 : c.insanity()))
+                .setPositiveButton("Close", null).show();
+        });
+        FrameLayout.LayoutParams hup = new FrameLayout.LayoutParams(Ui.dp(this, 112), Ui.dp(this, 58), Gravity.TOP | Gravity.LEFT);
+        hup.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
+        root.addView(humours, hup);
+
+        /* an action waiting for its target */
+        armed = Ui.label(this, "", 14, Ui.ON_ACCENT, true);
+        armed.setBackground(Ui.box(this, Ui.ACCENT, 0, 22));
+        armed.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        armed.setGravity(Gravity.CENTER);
+        armed.setVisibility(View.GONE);
+        armed.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.cancelCursor();
+        });
+        FrameLayout.LayoutParams arp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        arp.setMargins(0, 0, 0, Ui.dp(this, 300));
+        root.addView(armed, arp);
+
+        /* fighting: the attacks and moves, one tap each */
+        combatBar = new LinearLayout(this);
+        combatBar.setOrientation(LinearLayout.VERTICAL);
+        combatBar.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 225), 0xfff87171, 12));
+        combatBar.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        combatText = Ui.label(this, "", 12, Ui.TEXT, true);
+        combatBar.addView(combatText);
+        android.widget.HorizontalScrollView cs = new android.widget.HorizontalScrollView(this);
+        cs.setHorizontalScrollBarEnabled(false);
+        combatButtons = new LinearLayout(this);
+        combatButtons.setOrientation(LinearLayout.HORIZONTAL);
+        cs.addView(combatButtons);
+        combatBar.addView(cs);
+        combatBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.BOTTOM);
+        cbp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 230));
+        root.addView(combatBar, cbp);
+
+        /* how fast you go, above the stick */
+        speedBar = new LinearLayout(this);
+        speedBar.setOrientation(LinearLayout.HORIZONTAL);
+        FrameLayout.LayoutParams spp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 36), Gravity.BOTTOM | Gravity.LEFT);
+        spp.setMargins(Ui.dp(this, 10), 0, 0, Ui.dp(this, 182));
+        root.addView(speedBar, spp);
+        controls.add(speedBar);
 
         /* the small buttons, top right under the status line: zoom, back to the usual view, more */
         LinearLayout side = new LinearLayout(this);
@@ -177,8 +297,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             public void released() {
                 stickOn = false;
                 Client c = App.get().client;
-                if (c != null && lastWalk != 0)
+                if (c != null && walked && c.cursor() == null)
                     c.stop();
+                walked = false;
             }
         };
         FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150), Gravity.BOTTOM | Gravity.LEFT);
@@ -198,6 +319,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             else
                 openPanel();
         });
+        Button actBtn = round("\u2692");
+        actBtn.setTextSize(22);
+        actBtn.setOnClickListener(v -> openActions());
+        LinearLayout.LayoutParams abp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56));
+        abp.setMargins(0, 0, 0, Ui.dp(this, 10));
+        right.addView(actBtn, abp);
         LinearLayout.LayoutParams bgp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56));
         bgp.setMargins(0, 0, 0, Ui.dp(this, 12));
         right.addView(bag, bgp);
@@ -257,6 +384,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         map.invalidate();
         panels();
         menu(c.menu());
+        status();
         tick.post(poll);
         tick.post(targeter);
     }
@@ -324,7 +452,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             Client c = App.get().client;
             float x = stickX, y = stickY;
             double mag = Math.min(1, Math.hypot(x, y));
-            if (c != null && mag > 0.2) {
+            if (c != null && mag > 0.2 && c.cursor() != null) {
+                if (System.currentTimeMillis() - lastWalk > 3000) {
+                    lastWalk = System.currentTimeMillis();
+                    add("Stop the action (the green bar) to walk with the stick.");
+                }
+            } else if (c != null && mag > 0.2) {
                 double[] d;
                 if (world3d != null && !flat)
                     d = world3d.scene.screenToGround(x, y);
@@ -338,6 +471,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                     if (now - lastWalk > 450 || turn < 0.96) {
                         /* 3 to 8 tiles ahead, by how far the stick is pushed */
                         c.walkToward(dx, dy, 33 + 55 * mag);
+                        walked = true;
                         lastWalk = now;
                         lastDirX = dx;
                         lastDirY = dy;
@@ -411,6 +545,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     }
 
     private void openPanel() {
+        actionsPanel.setVisibility(View.GONE);
         things.setVisibility(View.VISIBLE);
         messages.setVisibility(View.GONE);
         for (View v : controls)
@@ -421,6 +556,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     @Override
     public void closePanel() {
         things.setVisibility(View.GONE);
+        things.deselect();
         for (View v : controls)
             v.setVisibility(View.VISIBLE);
         if (!lines.isEmpty())
@@ -602,5 +738,161 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             menuDialog = null;
         });
         menuDialog.show();
+    }
+
+    /* ---------------------------------------------------------------- actions */
+
+    private void openActions() {
+        Client c = App.get().client;
+        if (c == null)
+            return;
+        if (things.getVisibility() == View.VISIBLE)
+            closePanel();
+        actionsPanel.setVisibility(View.VISIBLE);
+        for (View v : controls)
+            v.setVisibility(View.GONE);
+        actionsPanel.show(c);
+    }
+
+    @Override
+    public void closeActions() {
+        actionsPanel.setVisibility(View.GONE);
+        for (View v : controls)
+            v.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void used(String name) {
+        closeActions();
+        status.setText(name);
+    }
+
+    /* ---------------------------------------------------------------- speed, humours, aiming, crafting, fighting */
+
+    private static final String[] SPEEDS = {"Crawl", "Walk", "Run", "Sprint"};
+    private int shownSpeed = -2, shownMax = -2;
+
+    @Override
+    public void status() {
+        Client c = App.get().client;
+        if (c == null)
+            return;
+        humours.values = c.humours();
+        humours.setVisibility(humours.values == null ? View.GONE : View.VISIBLE);
+        humours.invalidate();
+        /* speed */
+        int sp = c.speed(), mx = c.speedMax();
+        if (sp != shownSpeed || mx != shownMax) {
+            shownSpeed = sp;
+            shownMax = mx;
+            speedBar.removeAllViews();
+            if (sp >= 0)
+                for (int i = 0; i < SPEEDS.length; i++) {
+                    final int k = i;
+                    Button b = Ui.button(this, SPEEDS[i], i == sp);
+                    b.setTextSize(12);
+                    b.setPadding(Ui.dp(this, 9), 0, Ui.dp(this, 9), 0);
+                    b.setEnabled(i <= mx);
+                    b.setAlpha(i <= mx ? 1f : 0.35f);
+                    b.setOnClickListener(v -> c.setSpeed(k));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 34));
+                    lp.setMargins(0, 0, Ui.dp(this, 4), 0);
+                    speedBar.addView(b, lp);
+                }
+        }
+        /* an action waiting for a target */
+        String cur = c.cursor();
+        if (cur != null) {
+            armed.setText("Tap where to " + cursorName(cur) + "  \u00b7  tap here to stop");
+            armed.setVisibility(View.VISIBLE);
+        } else {
+            armed.setVisibility(View.GONE);
+        }
+        /* a recipe */
+        Client.Make mk = c.make();
+        if (mk != null) {
+            craftText.setText(mk.name);
+            fillSpecs(c, craftIn, mk.inputs);
+            fillSpecs(c, craftOut, mk.outputs);
+            int pr = c.progress();
+            craftProg.setVisibility(pr >= 0 ? View.VISIBLE : View.GONE);
+            if (pr >= 0)
+                craftProg.setProgress(pr);
+            if (craftCard.getVisibility() != View.VISIBLE) {
+                closePanel();
+                closeActions();
+                craftCard.setVisibility(View.VISIBLE);
+                for (View v : controls)
+                    v.setVisibility(View.GONE);
+            }
+        } else if (craftCard.getVisibility() == View.VISIBLE) {
+            craftCard.setVisibility(View.GONE);
+            for (View v : controls)
+                v.setVisibility(View.VISIBLE);
+        }
+        /* fighting */
+        List<Long> foes = c.foes();
+        if (!foes.isEmpty()) {
+            World.Gob f = c.world.gob(c.foe() >= 0 ? c.foe() : foes.get(0));
+            String fn = f == null ? "someone" : f.buddy != null ? f.buddy : Icons.pretty(c.world.resName(f.resId));
+            combatText.setText("Fighting " + fn + (foes.size() > 1 ? " and " + (foes.size() - 1) + " more" : ""));
+            if (combatBar.getVisibility() != View.VISIBLE || combatButtons.getChildCount() == 0)
+                combatMoves(c);
+            combatBar.setVisibility(View.VISIBLE);
+        } else {
+            combatBar.setVisibility(View.GONE);
+        }
+    }
+
+    /** "gfx/hud/curs/dig" as "dig". */
+    static String cursorName(String res) {
+        String n = res.substring(res.lastIndexOf('/') + 1);
+        return n.isEmpty() ? "use it" : n;
+    }
+
+    private void fillSpecs(Client c, LinearLayout into, List<int[]> specs) {
+        into.removeAllViews();
+        for (int[] sp : specs) {
+            FrameLayout cell = new FrameLayout(this);
+            cell.addView(new ThingsPanel.Pic(this, Icons.of(c, sp[0])));
+            if (sp[1] >= 0) {
+                TextView n = Ui.label(this, String.valueOf(sp[1]), 11, Ui.TEXT, true);
+                n.setShadowLayer(3, 0, 0, 0xff000000);
+                FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                           Gravity.BOTTOM | Gravity.RIGHT);
+                np.setMargins(0, 0, Ui.dp(this, 3), 0);
+                cell.addView(n, np);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
+            lp.setMargins(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 6));
+            into.addView(cell, lp);
+        }
+    }
+
+    /** The attack and move actions you have, as buttons for the fight. */
+    private void combatMoves(Client c) {
+        combatButtons.removeAllViews();
+        for (World.Pagina p : c.world.paginae()) {
+            if (!p.res.startsWith("paginae/atk/"))
+                continue;
+            salempocket.core.Res r = App.get().looks.get(p.res, p.ver);
+            if (r == null || r.action == null || r.action.ad.length == 0)
+                continue;
+            final String[] ad = r.action.ad;
+            Button b = Ui.button(this, r.action.name, ad.length > 0 && "atk".equals(ad[0]));
+            b.setTextSize(12);
+            b.setEnabled(p.enabled);
+            b.setAlpha(p.enabled ? 1f : 0.4f);
+            b.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+            b.setOnClickListener(v -> c.act(ad));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
+            lp.setMargins(0, Ui.dp(this, 4), Ui.dp(this, 6), 0);
+            combatButtons.addView(b, lp);
+        }
+    }
+
+    @Override
+    public void itemOptions(int item, List<String> options) {
+        things.itemOptions(item, options);
     }
 }

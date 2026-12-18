@@ -327,6 +327,12 @@ public final class Session {
             case Msg.RMSG_TILES:
                 world.tilemap(m);
                 break;
+            case Msg.RMSG_PAGINAE:
+                world.paginae(m);
+                break;
+            case Msg.RMSG_CATTR:
+                world.cattr(m);
+                break;
             default:
                 /* time, buffs, sounds, music, party, character attributes, menus: not used here */
                 break;
@@ -534,10 +540,22 @@ public final class Session {
                             break;
                         }
                         case OD_OVERLAY: {
-                            m.int32();
+                            int olid = m.int32() >> 1;
                             int resid = m.uint16();
-                            if (resid != 65535 && (resid & 0x8000) != 0)
-                                skip(m, m.uint8());
+                            byte[] sdt = new byte[0];
+                            if (resid != 65535 && (resid & 0x8000) != 0) {
+                                resid &= ~0x8000;
+                                sdt = m.bytes(m.uint8());
+                            }
+                            if (g != null) {
+                                java.util.Map<Integer, Object[]> ol = new java.util.HashMap<Integer, Object[]>(g.overlays);
+                                if (resid == 65535)
+                                    ol.remove(olid);
+                                else if (!ol.containsKey(olid) || (Integer) ol.get(olid)[0] != resid)
+                                    ol.put(olid, new Object[] {resid, sdt, now});
+                                g.overlays = ol;
+                                g.looks++;
+                            }
                             break;
                         }
                         case OD_HEALTH: {

@@ -123,4 +123,12 @@ public class CharsActivity extends Activity implements Client.Events {
     @Override
     public void menu(salempocket.core.Panels.Menu menu) {
     }
+
+    @Override
+    public void status() {
+    }
+
+    @Override
+    public void itemOptions(int item, java.util.List<String> options) {
+    }
 }

@@ -488,6 +488,36 @@ public class Test3D {
             for (int i = 0; i < same.pos.length; i++)
                 d = Math.max(d, Math.abs(same.pos[i] - gm.pos[i]));
             check(d < 1e-3, "in the resting pose, vertices stay where the file has them: " + d);
+            /* climbing: the game's climbing effect takes over the pose and lifts the body */
+            File climbFile = null;
+            for (String dn : real.split(File.pathSeparator))
+                if (new File(dn, "gfx/fx/climb-crawl.res").isFile())
+                    climbFile = new File(dn, "gfx/fx/climb-crawl.res");
+            if (climbFile != null) {
+                CoreTest.served.put("gfx/fx/climb-crawl", Files.readAllBytes(climbFile.toPath()));
+                world.resId(90, "gfx/fx/climb-crawl", 1);
+                Scene3.Part before = null;
+                for (Scene3.Part p : s.build(-1, System.currentTimeMillis()).solid)
+                    if (p.gob == goat)
+                        before = p;
+                synchronized (world) {
+                    World.Gob wg = world.gobFor(goat, 1);
+                    java.util.Map<Integer, Object[]> ol = new java.util.HashMap<Integer, Object[]>();
+                    ol.put(1, new Object[] {90, new byte[] {22, 0, 10, 0}, System.currentTimeMillis() - 1500});
+                    wg.overlays = ol;
+                }
+                s.build(-1, System.currentTimeMillis());
+                looks.idle(5000);
+                Scene3.Part during = null;
+                for (Scene3.Part p : s.build(-1, System.currentTimeMillis()).solid)
+                    if (p.gob == goat)
+                        during = p;
+                check(during != null && before != null && during.xf[14] > before.xf[14] + 3, "climbing lifts the body as it goes: "
+                      + (during == null || before == null ? "?" : (during.xf[14] - before.xf[14])));
+                synchronized (world) {
+                    world.gobFor(goat, 1).overlays = java.util.Collections.emptyMap();
+                }
+            }
             /* a strip of the goat and the horse walking, close up */
             BufferedImage strip = new BufferedImage(4 * 300, 2 * 300, BufferedImage.TYPE_INT_ARGB);
             Graphics2D sg = strip.createGraphics();

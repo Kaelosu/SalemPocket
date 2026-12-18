@@ -76,6 +76,27 @@ public final class Res {
     public final List<String> layers;
     /** The raw data of the layers a 3D model is made of (vbuf, mesh, mat2, tex, skel...), by layer name, in order. */
     public final java.util.Map<String, List<byte[]>> raw;
+    /** An "action" layer (a button in the game's action menu): its category's resource, name, hotkey, and what using it sends. */
+    public static final class Action {
+        public final String parent, name;
+        public final int parentVer;
+        public final char key;
+        public final String[] ad;
+
+        Action(String parent, int parentVer, String name, char key, String[] ad) {
+            this.parent = parent;
+            this.parentVer = parentVer;
+            this.name = name;
+            this.key = key;
+            this.ad = ad;
+        }
+    }
+
+    /** Its "action" layer, or null. */
+    public Action action;
+    /** Its "pagina" layer: the description text of an action, or null. */
+    public String pagina;
+
     /** The 3D model made from them, once asked for ({@link Model#of}). */
     volatile Object model;
 
@@ -185,6 +206,8 @@ public final class Res {
         List<Tile> tiles = new ArrayList<Tile>();
         List<String> layers = new ArrayList<String>();
         String tooltip = null;
+        Action action = null;
+        String pagina = null;
         java.util.Map<String, List<byte[]>> raw = new java.util.HashMap<String, List<byte[]>>();
         while (o < b.length) {
             int e = o;
@@ -207,6 +230,10 @@ public final class Res {
                     tiles.add(new Tile((char) (b[o] & 0xff), b[o + 1] & 0xff, (b[o + 2] & 0xff) | ((b[o + 3] & 0xff) << 8), slice(b, o + 4, len - 4)));
                 } else if (ln.equals("tooltip")) {
                     tooltip = new String(b, o, len, StandardCharsets.UTF_8);
+                } else if (ln.equals("action")) {
+                    action = readAction(slice(b, o, len));
+                } else if (ln.equals("pagina")) {
+                    pagina = new String(b, o, len, StandardCharsets.UTF_8);
                 } else if (MODEL_LAYERS.contains(ln)) {
                     List<byte[]> l = raw.get(ln);
                     if (l == null)
@@ -218,7 +245,27 @@ public final class Res {
             }
             o += len;
         }
-        return new Res(name, ver, images, tiles, tooltip, layers, raw);
+        Res r = new Res(name, ver, images, tiles, tooltip, layers, raw);
+        r.action = action;
+        r.pagina = pagina;
+        return r;
+    }
+
+    static Action readAction(byte[] d) {
+        int[] o = {0};
+        String par = Model.strd(d, o);
+        int pv = Model.u16(d, o[0]);
+        o[0] += 2;
+        String nm = Model.strd(d, o);
+        Model.strd(d, o); /* a skill it needs */
+        char hk = (char) Model.u16(d, o[0]);
+        o[0] += 2;
+        int na = Model.u16(d, o[0]);
+        o[0] += 2;
+        String[] ad = new String[na];
+        for (int i = 0; i < na; i++)
+            ad[i] = Model.strd(d, o);
+        return new Action(par.isEmpty() ? null : par, pv, nm, hk, ad);
     }
 
     static int s16(byte[] b, int o) {

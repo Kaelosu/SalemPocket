@@ -459,6 +459,8 @@ public final class Scene3 {
         Pose pose;
         long last;
         final Map<Model, Model.Geom> skinned = new HashMap<Model, Model.Geom>();
+        /** While climbing: how far the body has moved (model space: forward and up). */
+        float[] lift;
     }
 
     private final Map<Long, Animated> animated = new HashMap<Long, Animated>();
@@ -511,13 +513,60 @@ public final class Scene3 {
         a.last = now;
         double sp = speed(g);
         a.pose.reset();
-        if (animate)
+        a.lift = null;
+        if (animate && !climb(g, a, now))
             for (Pose.Playing p : a.playing) {
                 p.tick(dt, sp);
                 a.pose.apply(p.anim, p.time);
             }
         a.pose.build();
         return a.pose;
+    }
+
+    /**
+     * Climbing (an effect the server puts on you, "gfx/fx/climb-..."): its own animations take over the pose (a
+     * start, a climb that repeats, an end), and the body rises by the climb's height and moves a tile forward as it
+     * goes, as the game's climbing code does. True if climbing.
+     */
+    private boolean climb(World.Gob g, Animated a, long now) {
+        for (Object[] ov : g.overlays.values()) {
+            String n = world.resName((Integer) ov[0]);
+            if (n == null || !n.startsWith("gfx/fx/climb"))
+                continue;
+            Model cm = Model.of(res((Integer) ov[0]));
+            if (cm == null || cm.anims.isEmpty())
+                return false;
+            byte[] sdt = (byte[]) ov[1];
+            int dz = sdt.length >= 2 ? (short) ((sdt[0] & 0xff) | ((sdt[1] & 0xff) << 8)) : 0;
+            float tt = sdt.length >= 4 ? (((sdt[2] & 0xff) | ((sdt[3] & 0xff) << 8)) * 0.3f) : 3;
+            float t = (now - (Long) ov[2]) / 1000f;
+            List<Model.Anim> an = new ArrayList<Model.Anim>(cm.anims);
+            java.util.Collections.sort(an, (x, y) -> x.id - y.id);
+            Model.Anim use;
+            float at;
+            if (an.size() >= 3) {
+                Model.Anim beg = an.get(0), mid = an.get(1), end = an.get(2);
+                float ct = Math.max(0.1f, tt - beg.len - end.len);
+                if (t < beg.len) {
+                    use = beg;
+                    at = t;
+                } else if (t < beg.len + ct) {
+                    use = mid;
+                    at = mid.len > 0 ? (t - beg.len) % mid.len : 0;
+                } else {
+                    use = end;
+                    at = Math.min(end.len, t - beg.len - ct);
+                }
+            } else {
+                use = an.get(0);
+                at = Math.min(use.len, t);
+            }
+            a.pose.apply(use, at);
+            float k = Math.max(0, Math.min(1, t / Math.max(0.1f, tt)));
+            a.lift = new float[] {11 * k, 0, dz * k};
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -531,6 +580,8 @@ public final class Scene3 {
         Pose pose = bm != null && bm.skel != null ? pose(g, bm, now) : null;
         Pose rest = pose == null ? null : rest(bm);
         Animated an = pose == null ? null : animated.get(g.id);
+        if (an != null && an.lift != null)
+            xf = M4.mul(xf, M4.xlate(an.lift[0], an.lift[1], an.lift[2]));
         for (World.Mod md : g.mods) {
             Res mr = res(md.res);
             Model mm = Model.of(mr);

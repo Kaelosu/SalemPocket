@@ -72,6 +72,8 @@ public final class World {
         public int poseSeq;
         /** Goes up with every change to its looks. */
         public int looks;
+        /** Effects on it (climbing, a glow, a sound...): overlay id to [resource id, sprite data bytes..., start time]. */
+        public java.util.Map<Integer, Object[]> overlays = java.util.Collections.emptyMap();
 
         Gob(long id, int frame) {
             this.id = id;
@@ -113,6 +115,7 @@ public final class World {
             g.poses = poses;
             g.poseSeq = poseSeq;
             g.looks = looks;
+            g.overlays = overlays;
             return g;
         }
     }
@@ -325,6 +328,71 @@ public final class World {
             requests.clear();
         }
         version++;
+    }
+
+    /* ---------------------------------------------------------------- your actions and attributes */
+
+    /** An action the game lets you use (a button of its action menu): its resource, and whether it's usable now. */
+    public static final class Pagina {
+        public final String res;
+        public final int ver;
+        public boolean enabled = true;
+        /** A cooldown or progress: how far along (thousandths) and over how long, or 0. */
+        public int meter, dtime;
+
+        Pagina(String res, int ver) {
+            this.res = res;
+            this.ver = ver;
+        }
+    }
+
+    private final Map<String, Pagina> paginae = new java.util.LinkedHashMap<String, Pagina>();
+    private final Map<String, int[]> cattr = new HashMap<String, int[]>();
+    /** Goes up when the actions or attributes change. */
+    public volatile int paginaeVersion;
+
+    synchronized void paginae(Msg m) {
+        while (!m.eom()) {
+            int act = m.uint8();
+            String nm = m.string();
+            int ver = m.uint16();
+            if (act == '+') {
+                Pagina p = new Pagina(nm, ver);
+                int t;
+                while ((t = m.uint8()) != 0) {
+                    if (t == '!') {
+                        p.enabled = false;
+                    } else if (t == '*') {
+                        p.meter = m.int32();
+                        p.dtime = m.int32();
+                    }
+                }
+                paginae.put(nm, p);
+            } else if (act == '-') {
+                paginae.remove(nm);
+            }
+        }
+        paginaeVersion++;
+    }
+
+    synchronized void cattr(Msg m) {
+        while (!m.eom()) {
+            String nm = m.string();
+            int base = m.int32(), comp = m.int32();
+            cattr.put(nm, new int[] {base, comp});
+        }
+        paginaeVersion++;
+    }
+
+    /** The actions you have, in the order the game gave them. */
+    public synchronized List<Pagina> paginae() {
+        return new ArrayList<Pagina>(paginae.values());
+    }
+
+    /** A character attribute: its base and its value now (with bonuses), or null. */
+    public synchronized int[] attr(String name) {
+        int[] a = cattr.get(name);
+        return a == null ? null : a.clone();
     }
 
     /** Puts a grid in directly (tests, previews). */

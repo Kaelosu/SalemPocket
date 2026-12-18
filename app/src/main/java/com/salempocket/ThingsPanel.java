@@ -115,8 +115,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         knownWindows.retainAll(open);
         if (tab.startsWith("win:") && !open.contains(Integer.parseInt(tab.substring(4))))
             tab = "inv";
-        if (find(selected) == null)
-            selected = -1;
+        if (find(selected) == null && selected >= 0)
+            deselect();
         tabs();
         body();
         actions();
@@ -152,7 +152,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         b.setPadding(Ui.dp(getContext(), 12), 0, Ui.dp(getContext(), 12), 0);
         b.setOnClickListener(v -> {
             tab = key;
-            selected = -1;
+            deselect();
             show(client, view);
         });
         LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 40));
@@ -316,7 +316,41 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
 
     private void select(Panels.Item it) {
         selected = selected == it.id ? -1 : it.id;
+        options = null;
+        if (selected >= 0 && view.hand == null) {
+            /* ask the game what can be done with it (eat, study, split...): shown as buttons below */
+            optionsFor = selected;
+            client.peekMenu(it);
+        } else {
+            optionsFor = -1;
+            client.closePeeked();
+        }
         show(client, view);
+    }
+
+    /** The selected item's own options from the game, once they come; null while asked for or if none. */
+    private List<String> options;
+    private int optionsFor = -1;
+
+    /** The game answered with the options of an item's menu. */
+    void itemOptions(int item, List<String> opts) {
+        if (item != optionsFor || item != selected) {
+            client.closePeeked();
+            return;
+        }
+        options = opts;
+        actions();
+    }
+
+    /** Leaving: the item's menu that was asked for is closed in the game. */
+    void deselect() {
+        if (selected >= 0 || optionsFor >= 0) {
+            selected = -1;
+            optionsFor = -1;
+            options = null;
+            if (client != null)
+                client.closePeeked();
+        }
     }
 
     /** The selected item as it is now, or null. */
@@ -371,7 +405,17 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         boolean anyOther = !view.windows.isEmpty() || it.eq != null;
         if (holding)
             act("Use " + Icons.name(client, view.hand) + " on it", true, () -> client.useHeldOn(it));
-        if (opens(name, client.world.resName(it.resId)))
+        /* the game's own options for it, as buttons: Eat, Drink, Study, Split, Open... */
+        if (options != null) {
+            for (int i = 0; i < options.size(); i++) {
+                final int k = i;
+                act(options.get(i), true, () -> client.choosePeeked(k), true);
+            }
+        } else if (!holding && optionsFor == it.id) {
+            act("\u2026", false, () -> {
+            });
+        }
+        if (opens(name, client.world.resName(it.resId)) && (options == null || !hasOpen(options)))
             act("Open", !holding, () -> client.open(it));
         if (anyOther)
             act(it.eq != null ? "Take off" : inContainer ? "Take" : "Move across", !holding && !opens(name, null), () -> client.transfer(it));
@@ -379,20 +423,37 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             act(inContainer ? "Take all like this" : "Move all like this", false, () -> client.transferAllLike(it));
         if (!holding)
             act("Pick up", false, () -> client.take(it));
-        act("Menu", false, () -> client.itemMenu(it));
         if (it.eq == null) {
             act("Drop", false, () -> client.drop(it));
             act("Drop all like this", false, () -> client.dropAllLike(it));
         }
     }
 
+    private static boolean hasOpen(List<String> o) {
+        for (String s : o)
+            if (s.toLowerCase(Locale.ROOT).contains("open"))
+                return true;
+        return false;
+    }
+
     private void act(String label, boolean primary, final Runnable r) {
+        act(label, primary, r, false);
+    }
+
+    /** A button of the action bar; `option` for one of the item's own options (which answers its open menu). */
+    private void act(String label, boolean primary, final Runnable r, final boolean option) {
         Button b = Ui.button(getContext(), label, primary);
         b.setTextSize(13);
         b.setPadding(Ui.dp(getContext(), 14), 0, Ui.dp(getContext(), 14), 0);
         b.setOnClickListener(v -> {
+            /* the item's menu, open in the game while it's selected, is closed first (or answered) */
+            if (!option && optionsFor >= 0)
+                client.closePeeked();
             r.run();
             selected = -1;
+            optionsFor = -1;
+            options = null;
+            show(client, view);
         });
         LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 46));
         lp.setMargins(0, Ui.dp(getContext(), 2), Ui.dp(getContext(), 6), 0);
@@ -410,7 +471,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         else if (item != null)
             select(item);
         else if (selected >= 0) {
-            selected = -1;
+            deselect();
             show(client, view);
         }
     }
