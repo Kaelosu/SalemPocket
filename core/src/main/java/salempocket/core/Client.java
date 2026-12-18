@@ -515,6 +515,8 @@ public final class Client implements Session.Listener {
     public synchronized void newWidget(int id, String type, int parent, Object[] pargs, Object[] cargs) {
         String t = base(type);
         widgets.put(id, new Object[] {t, parent});
+        if (watching())
+            trace("< new " + id + " " + type + " in " + parent + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs));
         Object[] pw = widgets.get(parent);
         try {
             if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
@@ -685,10 +687,18 @@ public final class Client implements Session.Listener {
     }
 
     /** Uses an action from the game's action menu (what its button sends). */
+    /** Until when everything the server says about widgets goes in the log (after an action, to see its answer). */
+    private volatile long watchUntil;
+
+    private boolean watching() {
+        return System.currentTimeMillis() < watchUntil;
+    }
+
     public synchronized void act(String... ad) {
         if (menugrid < 0 || ad == null || ad.length == 0)
             return;
-        trace("act " + java.util.Arrays.toString(ad));
+        trace("act " + java.util.Arrays.toString(ad) + " (to menu " + menugrid + ")");
+        watchUntil = System.currentTimeMillis() + 20000;
         session.wdgmsg(menugrid, "act", (Object[]) ad);
     }
 
@@ -763,6 +773,8 @@ public final class Client implements Session.Listener {
 
     @Override
     public synchronized void widgetMessage(int id, String name, Object[] args) {
+        if (watching() && !name.equals("tt"))
+            trace("< " + id + " " + name + " " + java.util.Arrays.deepToString(args));
         Panels.Menu m = panels.menu;
         try {
             if (panels.message(id, name, args)) {
@@ -835,6 +847,8 @@ public final class Client implements Session.Listener {
 
     @Override
     public synchronized void destroyWidget(int id) {
+        if (watching())
+            trace("< destroy " + id);
         /* a widget's children go with it (the server only names the top one) */
         List<Integer> kids = new ArrayList<Integer>();
         for (Map.Entry<Integer, Object[]> e : widgets.entrySet())
