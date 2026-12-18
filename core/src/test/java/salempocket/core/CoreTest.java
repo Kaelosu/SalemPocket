@@ -592,6 +592,21 @@ public class CoreTest {
             Panels.describe(a2, new Object[] {new Object[] {30, "Salt"}, new Object[] {41, 0.4125f, 0.2f, 0.1f, 0.05f}},
                             r -> r == 41 ? "ui/tt/alch2" : null);
             check(Math.abs(a2.purity - 0.4125) < 1e-6, "the live server's purity (\"alch2\", fractions): " + a2.purity);
+            java.util.Map<Integer, String> nm = new java.util.HashMap<Integer, String>();
+            nm.put(50, "ui/tt/defn");
+            nm.put(51, "ui/tt/curio");
+            nm.put(52, "ui/tt/uses");
+            nm.put(53, "ui/tt/cont");
+            nm.put(54, "ui/tt/cn");
+            Panels.Item cu = new Panels.Item(98);
+            Panels.describe(cu, new Object[] {new Object[] {50}, new Object[] {51, 300, "natp", "thread"}, new Object[] {52, 7}}, nm::get);
+            check(cu.name == null && cu.info.isEmpty() && cu.uses == 7, "an inspirational: its usual name (not \"natp\"), no codes as lines, 7 uses left");
+            Panels.Item bk = new Panels.Item(97);
+            Panels.describe(bk, new Object[] {new Object[] {50}, new Object[] {53, new Object[] {new Object[] {54, "3.50 l of Water"}}}}, nm::get);
+            check("3.50 l of Water".equals(bk.contents), "a bucket's contents: " + bk.contents);
+            Panels.Item un = new Panels.Item(96);
+            Panels.describe(un, new Object[] {new Object[] {999, "natp"}}, r -> null);
+            check(un.name == null, "an unknown part's lower-case code isn't taken for a name");
         }
         Panels.Win q = null, loose = null;
         for (Panels.Win w : v10.windows) {

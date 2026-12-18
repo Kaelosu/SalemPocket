@@ -158,6 +158,18 @@ final class ItemGrid extends View {
             shown.put(l.get(k).id, new Coord(k % w, k / w));
     }
 
+    private static final java.util.regex.Pattern LITRES = java.util.regex.Pattern.compile("([0-9]+(?:[.,][0-9]+)?)\\s*(l|L|liters?|litres?)\\b");
+
+    /** How much an item holds, short ("3.5l"), from what it holds; or its amount; or null. */
+    static String litres(Panels.Item it) {
+        if (it.contents != null) {
+            java.util.regex.Matcher m = LITRES.matcher(it.contents);
+            if (m.find())
+                return m.group(1) + "l";
+        }
+        return it.amount >= 0 ? String.valueOf(it.amount) : null;
+    }
+
     /** A purity as the desktop shows it: "75.25%". */
     static String purity(double p) {
         return String.format(java.util.Locale.ROOT, p >= 0.9995 ? "%.0f%%" : "%.2f%%", 100 * p);
@@ -247,6 +259,14 @@ final class ItemGrid extends View {
                 c.drawRoundRect(r, 2 * dp, 2 * dp, fill);
                 pur.setColor(0xffc0c0ff); /* aether's colour */
                 c.drawText(t, tx, ty, pur);
+            }
+            /* uses left (a tool, a flask), or how much it holds (a bucket's litres): bottom left */
+            String ul = it.uses >= 0 ? String.valueOf(it.uses) : litres(it);
+            if (ul != null) {
+                pur.setColor(0xee000000);
+                c.drawText(ul, x + pad * 2 + dp, y + s - pad * 2 - dp, pur);
+                pur.setColor(it.uses >= 0 ? 0xffffd27a : 0xff9ad7ff);
+                c.drawText(ul, x + pad * 2, y + s - pad * 2 - 2 * dp, pur);
             }
             if (it.num >= 0) {
                 String t = String.valueOf(it.num);

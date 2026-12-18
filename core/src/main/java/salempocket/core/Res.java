@@ -26,10 +26,33 @@ public final class Res {
 
         Pic(byte[] png) throws IOException {
             this.png = png;
+            if (png.length >= 4 && (png[0] & 0xff) == 0xff && (png[1] & 0xff) == 0xd8) {
+                /* a JPEG (the login screen's painting): its size from its frame header */
+                int[] wh = jpegSize(png);
+                w = wh[0];
+                h = wh[1];
+                return;
+            }
             if (png.length < 24 || (png[0] & 0xff) != 0x89 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G')
                 throw new IOException("not a PNG picture");
             w = be32(png, 16);
             h = be32(png, 20);
+        }
+
+        static int[] jpegSize(byte[] b) {
+            int o = 2;
+            while (o + 9 < b.length) {
+                if ((b[o] & 0xff) != 0xff) {
+                    o++;
+                    continue;
+                }
+                int mk = b[o + 1] & 0xff;
+                int len = ((b[o + 2] & 0xff) << 8) | (b[o + 3] & 0xff);
+                if (mk >= 0xc0 && mk <= 0xcf && mk != 0xc4 && mk != 0xc8 && mk != 0xcc)
+                    return new int[] {((b[o + 7] & 0xff) << 8) | (b[o + 8] & 0xff), ((b[o + 5] & 0xff) << 8) | (b[o + 6] & 0xff)};
+                o += 2 + len;
+            }
+            return new int[] {1, 1};
         }
 
         static int be32(byte[] b, int o) {

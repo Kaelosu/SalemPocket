@@ -45,6 +45,9 @@ public final class Panels {
         public double purity = -1;
         /** Its four elements (aether, mercury, sulphur, lead; 0-1), or null. */
         public double[] alchemy;
+        /** Uses left (a tool's, a flask's), an amount, or -1; and what it holds (a bucket's water), or null. */
+        public int uses = -1, amount = -1;
+        public String contents;
 
         Item(int id) {
             this.id = id;
@@ -61,6 +64,9 @@ public final class Panels {
             c.info = info;
             c.purity = purity;
             c.alchemy = alchemy;
+            c.uses = uses;
+            c.amount = amount;
+            c.contents = contents;
             return c;
         }
     }
@@ -114,6 +120,9 @@ public final class Panels {
         public final List<Button> buttons = new ArrayList<Button>();
         public final List<Label> labels = new ArrayList<Label>();
         public final List<Shop> shops = new ArrayList<Shop>();
+        public final List<Meter> meters = new ArrayList<Meter>();
+        /** For a window the app made (no window of the game's): the widget its things are in, to close; else -1. */
+        public int holder = -1;
         /** Text it shows (an NPC's words, a record's lines), oldest first; and an NPC's answers to choose from. */
         public final List<String> lines = new ArrayList<String>();
         public final List<String> choices = new ArrayList<String>();
@@ -171,6 +180,28 @@ public final class Panels {
             c.info = info;
             c.purity = purity;
             return c;
+        }
+    }
+
+    /** A meter in a window: a stove's fuel, a kiln's heat (percent, with colours), and what it is. */
+    public static final class Meter {
+        public final int id;
+        public String name;
+        public int[] values = new int[0], colours = new int[0];
+        /** A single bar ("vm") rather than a set of them ("im"). */
+        boolean vertical;
+
+        Meter(int id) {
+            this.id = id;
+        }
+
+        Meter copy() {
+            Meter m = new Meter(id);
+            m.name = name;
+            m.values = values.clone();
+            m.colours = colours.clone();
+            m.vertical = vertical;
+            return m;
         }
     }
 
@@ -235,11 +266,23 @@ public final class Panels {
     private final Map<Integer, Button> buttons = new HashMap<Integer, Button>();
     private final Map<Integer, Label> labels = new HashMap<Integer, Label>();
     private final Map<Integer, Shop> shops = new HashMap<Integer, Shop>();
+    private final Map<Integer, Meter> meters = new HashMap<Integer, Meter>();
+
+    /** "im" meter values: colour and percent pairs. */
+    private static void meterValues(Meter m, Object[] a, int from) {
+        int n = Math.max(0, (a.length - from) / 2);
+        m.colours = new int[n];
+        m.values = new int[n];
+        for (int i = 0; i < n; i++) {
+            m.colours[i] = a[from + i * 2] instanceof Number ? ((Number) a[from + i * 2]).intValue() : 0xffc0a050;
+            m.values[i] = num(a[from + i * 2 + 1]);
+        }
+    }
     /** Text logs in windows: log widget -> its window. */
     private final Map<Integer, Integer> logs = new HashMap<Integer, Integer>();
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "inv", "isbox", "item", "btn", "lbl", "log", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
+        "inv", "isbox", "item", "btn", "lbl", "log", "im", "vm", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
         "sm", "make", "epry"));
 
     private void describeShop(Shop sh, Object[] tt) {
@@ -287,6 +330,29 @@ public final class Panels {
                 w.caption = cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "Talk";
                 w.npc = true;
                 wins.put(id, w);
+                version++;
+                return true;
+            }
+            case "im":
+            case "vm": {
+                /* a fuel or heat meter */
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                Meter m = new Meter(id);
+                if (type.equals("im")) {
+                    String bg = cargs.length > 0 ? String.valueOf(cargs[0]) : "";
+                    m.name = bg.contains("/") ? bg.substring(bg.lastIndexOf('/') + 1) : bg;
+                    meterValues(m, cargs, 1);
+                } else {
+                    m.name = "";
+                    m.vertical = true;
+                    m.values = new int[] {cargs.length > 0 ? num(cargs[0]) : 0};
+                    m.colours = new int[] {cargs.length > 1 && cargs[1] instanceof Number && cargs.length <= 2 ? num(cargs[1]) : 0xffc0a050};
+                }
+                meters.put(id, m);
+                w.meters.add(m);
+                parents.put(id, w.id);
                 version++;
                 return true;
             }
@@ -384,6 +450,7 @@ public final class Panels {
                     Win w = new Win(-id);
                     w.caption = pargs.length > 1 && pargs[1] instanceof String ? (String) pargs[1] : "Contents";
                     w.loose = !(pargs.length > 1 && pargs[1] instanceof String);
+                    w.holder = parent;
                     wins.put(-id, w);
                     w.invs.add(v);
                     parents.put(id, -id);
@@ -493,6 +560,26 @@ public final class Panels {
             version++;
             return true;
         }
+        Meter mt = meters.get(id);
+        if (mt != null) {
+            if (name.equals("set")) {
+                if (mt.vertical) {
+                    mt.values = new int[] {args.length > 0 ? num(args[0]) : 0};
+                    if (args.length > 1 && args[1] instanceof Number)
+                        mt.colours = new int[] {num(args[1])};
+                } else {
+                    meterValues(mt, args, 0);
+                }
+            } else if (name.equals("col") && mt.vertical && args.length > 0) {
+                mt.colours = new int[] {num(args[0])};
+            } else if (name.equals("tt") && args.length > 0 && args[0] instanceof String) {
+                mt.name = (String) args[0];
+            } else {
+                return false;
+            }
+            version++;
+            return true;
+        }
         Shop sh = shops.get(id);
         if (sh != null) {
             switch (name) {
@@ -565,13 +652,15 @@ public final class Panels {
         Button bt = buttons.remove(id);
         Label lb = labels.remove(id);
         Shop shp = shops.remove(id);
-        if (bt != null || lb != null || shp != null) {
+        Meter mtr = meters.remove(id);
+        if (bt != null || lb != null || shp != null || mtr != null) {
             Integer p = parents.remove(id);
             Win w = p == null ? null : wins.get(p);
             if (w != null) {
                 w.buttons.remove(bt);
                 w.labels.remove(lb);
                 w.shops.remove(shp);
+                w.meters.remove(mtr);
             }
             was = true;
         }
@@ -641,10 +730,39 @@ public final class Panels {
         it.purity = al == null ? -1 : al[0];
         String name = null;
         List<String> info = new ArrayList<String>();
+        it.uses = -1;
+        it.amount = -1;
+        it.contents = null;
         for (Object o : tt) {
             if (o instanceof Object[]) {
                 Object[] a = (Object[]) o;
                 String rn = names != null && a.length > 0 && a[0] instanceof Number ? names.name(((Number) a[0]).intValue()) : null;
+                if (rn != null && rn.equals("ui/tt/uses")) {
+                    it.uses = a.length > 1 ? num(a[1]) : -1;
+                    continue;
+                }
+                if (rn != null && rn.equals("ui/tt/amount")) {
+                    it.amount = a.length > 1 ? num(a[1]) : -1;
+                    continue;
+                }
+                if (rn != null && rn.equals("ui/tt/cont")) {
+                    /* what it holds: its own description inside (a bucket's water, so many litres) */
+                    if (a.length > 1 && a[1] instanceof Object[]) {
+                        Item in = new Item(-1);
+                        describe(in, (Object[]) a[1], names);
+                        it.contents = in.name != null ? in.name : !in.info.isEmpty() ? in.info.get(0) : null;
+                        if (in.amount >= 0 && it.amount < 0)
+                            it.amount = in.amount;
+                        if (in.purity >= 0 && it.purity < 0) {
+                            it.purity = in.purity;
+                            it.alchemy = in.alchemy;
+                        }
+                    }
+                    continue;
+                }
+                if (rn != null && (rn.equals("ui/tt/curio") || rn.startsWith("ui/tt/alch") || rn.equals("ui/tt/gobble") || rn.equals("ui/tt/gobble2")
+                                   || rn.equals("ui/tt/food") || rn.equals("ui/tt/slots") || rn.equals("ui/tt/slot")))
+                    continue; /* numbers and codes ("natp", "thread"): not words to show as lines */
                 if (rn != null) {
                     /* what made this part of the description: "ui/tt/cn" is a name of its own (a named item), "ui/tt/defn"
                      * the item's usual name (its resource's), "ui/tt/adhoc" a line of text; others carry numbers */
@@ -662,10 +780,12 @@ public final class Panels {
                 }
                 for (int i = 1; i < a.length; i++) {
                     if (a[i] instanceof String && !((String) a[i]).isEmpty()) {
-                        if (name == null)
-                            name = (String) a[i];
-                        else if (info.size() < 8)
-                            info.add((String) a[i]);
+                        String str = (String) a[i];
+                        /* a name starts with a capital; short lower-case words are codes (an inspiration's "natp") */
+                        if (name == null && Character.isUpperCase(str.charAt(0)))
+                            name = str;
+                        else if (info.size() < 8 && str.indexOf('/') < 0 && (str.indexOf(' ') >= 0 || Character.isUpperCase(str.charAt(0))))
+                            info.add(str);
                         break;
                     }
                 }
@@ -763,6 +883,9 @@ public final class Panels {
                 c.labels.add(new Label(l.id, l.text));
             for (Shop x : w.shops)
                 c.shops.add(x.copy());
+            for (Meter x : w.meters)
+                c.meters.add(x.copy());
+            c.holder = w.holder;
             c.lines.addAll(w.lines);
             c.choices.addAll(w.choices);
             c.npc = w.npc;

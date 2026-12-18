@@ -105,6 +105,13 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
     }
 
     void show(Client c, Panels.View v) {
+        if (v != null) {
+            /* a window gone from the game: if it opens again, it shows again */
+            java.util.Set<Integer> now = new java.util.HashSet<Integer>();
+            for (Panels.Win w : v.windows)
+                now.add(w.id);
+            hidden.retainAll(now);
+        }
         client = c;
         view = v;
         /* windows that have just opened get their tab shown */
@@ -133,12 +140,12 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         tabs.removeAllViews();
         tab("inv", "Inventory" + count(view.inventory));
         for (Panels.Win w : view.windows) {
-            if (question(w))
-                continue; /* asked as a dialog instead */
+            if (question(w) || hidden.contains(w.id))
+                continue; /* asked as a dialog instead, or closed here */
             int n = 0;
             for (Panels.Inv i : w.invs)
                 n += i.items.size();
-            tab("win:" + w.id, caption(w) + (w.invs.isEmpty() ? "" : " (" + n + ")"));
+            tab("win:" + w.id, caption(w) + (w.invs.isEmpty() ? "" : " (" + n + ")") + "  \u2715");
         }
         if (view.hasEquipment)
             tab("equ", "Equipment");
@@ -163,10 +170,25 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         b.setTextSize(13);
         b.setPadding(Ui.dp(getContext(), 12), 0, Ui.dp(getContext(), 12), 0);
         b.setOnClickListener(v -> {
+            /* a window's tab, already open: a second tap on it (its ✕) closes the window */
+            if (key.equals(tab) && key.startsWith("win:")) {
+                Panels.Win w = window(Integer.parseInt(key.substring(4)));
+                if (w != null) {
+                    closeWindow(w);
+                    return;
+                }
+            }
             tab = key;
             deselect();
             show(client, view);
         });
+        if (key.startsWith("win:"))
+            b.setOnLongClickListener(v -> {
+                Panels.Win w = window(Integer.parseInt(key.substring(4)));
+                if (w != null)
+                    closeWindow(w);
+                return true;
+            });
         LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 40));
         lp.setMargins(0, 0, Ui.dp(getContext(), 6), 0);
         tabs.addView(b, lp);
@@ -187,8 +209,17 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             LinearLayout row = row();
             row.addView(sortButton());
             Panels.Item pack = view.equipment.get(BACK);
-            if (pack != null && backpackWindow() == null)
-                row.addView(small("Open backpack", v -> client.open(pack)));
+            Panels.Win bw = backpackWindow();
+            if (pack != null && (bw == null || hidden.contains(bw.id)))
+                row.addView(small("Open backpack", v -> {
+                    if (bw != null) {
+                        hidden.remove(bw.id);
+                        tab = "win:" + bw.id;
+                        show(client, view);
+                    } else {
+                        client.open(pack);
+                    }
+                }));
             if (row.getChildCount() > 0)
                 body.addView(row);
         } else if (tab.equals("equ")) {
@@ -201,6 +232,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 grid(inv, holding);
             for (Panels.Bin b : w.bins)
                 bin(b, holding);
+            if (!w.meters.isEmpty())
+                meters(w);
             if (!w.shops.isEmpty())
                 shops(w, holding);
             if (!w.lines.isEmpty()) {
@@ -239,8 +272,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                     for (Panels.Inv i : w.invs)
                         client.transferAll(i.id);
                 }));
-            if (w.id >= 0)
-                row.addView(small("Close", v -> client.close(w)));
+            row.addView(small("Close", v -> closeWindow(w)));
             body.addView(row);
         }
     }
@@ -296,6 +328,56 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             }
             show(client, view);
         });
+    }
+
+    /** Windows closed here (a backpack's, a stack's): not shown until they open again. */
+    private final java.util.Set<Integer> hidden = new java.util.HashSet<Integer>();
+
+    private void closeWindow(Panels.Win w) {
+        client.close(w);
+        hidden.add(w.id);
+        if (tab.equals("win:" + w.id))
+            tab = "inv";
+        deselect();
+        show(client, view);
+    }
+
+    /** A window's meters (a stove's fuel): a bar each, with its percent. */
+    private void meters(Panels.Win w) {
+        Context ctx = getContext();
+        for (Panels.Meter m : w.meters) {
+            for (int i = 0; i < m.values.length; i++) {
+                LinearLayout r = new LinearLayout(ctx);
+                r.setOrientation(HORIZONTAL);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                r.setPadding(0, Ui.dp(ctx, 3), 0, Ui.dp(ctx, 3));
+                String nm = m.name == null || m.name.isEmpty() ? "Fuel" : Icons.pretty(m.name);
+                TextView l = Ui.label(ctx, nm, 13, Ui.TEXT2, true);
+                r.addView(l, new LayoutParams(Ui.dp(ctx, 80), LayoutParams.WRAP_CONTENT));
+                final int pct = Math.max(0, Math.min(100, m.values[i]));
+                final int col = m.colours.length > i && (m.colours[i] >>> 24) != 0 ? m.colours[i] : 0xffc0a050;
+                android.view.View bar = new android.view.View(ctx) {
+                    final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    final RectF rr = new RectF();
+
+                    @Override
+                    protected void onDraw(Canvas c) {
+                        float d = getResources().getDisplayMetrics().density;
+                        p.setColor(0xff0f151c);
+                        rr.set(0, 0, getWidth(), getHeight());
+                        c.drawRoundRect(rr, 4 * d, 4 * d, p);
+                        p.setColor(col | 0xff000000);
+                        rr.set(0, 0, getWidth() * pct / 100f, getHeight());
+                        c.drawRoundRect(rr, 4 * d, 4 * d, p);
+                    }
+                };
+                r.addView(bar, new LayoutParams(0, Ui.dp(ctx, 14), 1));
+                TextView v = Ui.label(ctx, pct + "%", 13, Ui.TEXT, true);
+                v.setPadding(Ui.dp(ctx, 8), 0, 0, 0);
+                r.addView(v);
+                body.addView(r);
+            }
+        }
     }
 
     private LinearLayout row() {
@@ -496,6 +578,10 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             t.append(" \u00d7 ").append(it.num);
         if (it.purity >= 0)
             t.append(" \u00b7 Purity ").append(ItemGrid.purity(it.purity));
+        if (it.uses >= 0)
+            t.append(" \u00b7 ").append(it.uses).append(it.uses == 1 ? " use left" : " uses left");
+        if (it.contents != null)
+            t.append(" \u00b7 Holds ").append(it.contents);
         for (String i : it.info)
             t.append(" \u00b7 ").append(i);
         selName.setText(t.toString());

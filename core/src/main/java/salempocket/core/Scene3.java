@@ -343,8 +343,13 @@ public final class Scene3 {
             }
             default: {
                 int fl = Model.spriteFlags(g.sdt);
+                /* a thing with a skeleton and its own animations (a gate opening, a door): its sprite data chooses
+                 * which play, as the desktop's SkelSprite */
+                Model.Geom geom = m.geom();
+                if (m.skel != null && !m.anims.isEmpty() && m.bones != null && animate)
+                    geom = skelSprite(g, m, fl, now);
                 for (Model.Mesh me : m.staticMeshes(fl))
-                    add(f, new Part(m.geom(), me.idx, me.mat, r, xf, g.id).id(me.id));
+                    add(f, new Part(geom, me.idx, me.mat, r, xf, g.id).id(me.id));
                 for (Model.Link l : m.links) {
                     Res mr = looks.get(l.mesh, l.meshVer), tr = looks.get(l.mat, l.matVer);
                     Model mm = Model.of(mr), tm = Model.of(tr);
@@ -481,6 +486,36 @@ public final class Scene3 {
         /** The pose being eased away from (after a change), and how much of it is left (1 to 0). */
         float[][][] old;
         float oldLeft;
+        /** A skeleton sprite's flags (which of its animations play). */
+        int mask;
+    }
+
+    /** A skeleton sprite's moved vertices: its pose from the animations its flags choose, played on. */
+    private Model.Geom skelSprite(World.Gob g, Model m, int fl, long now) {
+        Animated a = animated.get(g.id);
+        if (a == null || a.base != m) {
+            animated.put(g.id, a = new Animated());
+            a.base = m;
+            a.pose = new Pose(m);
+            a.last = now;
+            a.mask = ~fl;
+        }
+        if (a.mask != fl) {
+            a.mask = fl;
+            a.playing.clear();
+            Pose.select(m, fl, a.playing);
+        }
+        float dt = Math.max(0, Math.min(0.5f, (now - a.last) / 1000f));
+        a.last = now;
+        a.pose.reset();
+        for (Pose.Playing p : a.playing) {
+            p.tick(dt, 0);
+            a.pose.apply(p.anim, p.time);
+        }
+        a.pose.build();
+        Model.Geom out = a.pose.skin(m, rest(m), a.skinned.get(m));
+        a.skinned.put(m, out);
+        return out;
     }
 
     /** How long poses take to ease into each other (seconds), as the desktop's. */

@@ -582,8 +582,13 @@ public final class Client implements Session.Listener {
     }
 
     public synchronized void close(Panels.Win w) {
-        if (panels.isWindow(w.id) && w.id >= 0)
+        if (panels.isWindow(w.id) && w.id >= 0) {
             session.wdgmsg(w.id, "close");
+        } else if (w.holder >= 0 && w.holder != gameui && widgets.containsKey(w.holder)) {
+            /* a stack's or bag's things shown in a window of the app's: the widget holding them is asked to close */
+            trace("close " + w.holder + " (holding " + w.id + ")");
+            session.wdgmsg(w.holder, "close");
+        }
     }
 
     /** Stockpile: takes one onto your cursor. */
