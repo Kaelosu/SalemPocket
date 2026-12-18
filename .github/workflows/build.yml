@@ -1,0 +1,52 @@
+# Builds the app on GitHub's computers after every change, and puts the APK on the Releases page,
+# where a phone can download and install it directly.
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test the core (fake servers, no account needed)
+        run: ./gradlew --no-daemon :core:coreTest
+
+      - name: Build the APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Name it
+        run: cp app/build/outputs/apk/debug/app-debug.apk SalemPocket-build-${{ github.run_number }}.apk
+
+      - name: Publish on the Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Salem Pocket build ${{ github.run_number }}
+          body: |
+            Built from ${{ github.sha }}.
+            On your phone: tap the .apk below, then Install.
+          files: SalemPocket-build-${{ github.run_number }}.apk
+          make_latest: true
+
+      - name: Keep the test pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-pictures
+          path: core/build/coretest/*.png
+          if-no-files-found: ignore

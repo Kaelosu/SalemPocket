@@ -1,0 +1,409 @@
+/*
+ *  Salem Pocket core. Licensed under the GNU Lesser General Public License, version 3 (see LGPL-3 at the project root).
+ */
+package salempocket.core;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The game as this app sees it, on top of a {@link Session}: the server builds its interface out of widgets (a
+ * character list, then the game screen with a map view in it); this keeps track of the few that matter here and
+ * offers what the phone can do: pick a character, walk to a place, see what the game says.
+ *
+ * Every other widget is remembered only by id, type and parent, so messages for it are understood and ignored.
+ */
+public final class Client implements Session.Listener {
+    public static final String DEFAULT_HOST = "game.salemthegame.com";
+    public static final int AUTH_PORT = 1871, GAME_PORT = 1870;
+
+    /** What the app is told; called on the session's thread (the app moves it to its own). */
+    public interface Events {
+        void characters(List<String> names);
+
+        void inGame();
+
+        void message(String text);
+
+        void ended(String why);
+
+        /** Your inventory, open containers, equipment or held item changed: read {@link Client#panels()} again. */
+        void panels();
+
+        /** The right-click menu opened (its options), or closed (null). */
+        void menu(Panels.Menu menu);
+    }
+
+    /** What a login gives: the account, the cookie for the game server and, if asked for, a token for next time. */
+    public static final class Login {
+        public final String account;
+        public final byte[] cookie, token;
+
+        Login(String account, byte[] cookie, byte[] token) {
+            this.account = account;
+            this.cookie = cookie;
+            this.token = token;
+        }
+    }
+
+    /** Logs in with a password; asks for a token too if `keep` (so the password needn't be kept). */
+    public static Login loginPassword(String host, String user, String password, boolean keep) throws IOException {
+        trace("login: connecting to " + host + ":" + AUTH_PORT);
+        try (Auth a = new Auth(host, AUTH_PORT)) {
+            trace("login: TLS ok, sending the password");
+            String acct = a.password(user, password);
+            trace("login: ok, account " + acct);
+            byte[] cookie = a.cookie();
+            byte[] token = keep ? a.newToken() : null;
+            return new Login(acct, cookie, token);
+        }
+    }
+
+    /** Logs in with a token from an earlier login. */
+    public static Login loginToken(String host, String account, byte[] token) throws IOException {
+        trace("login: connecting to " + host + ":" + AUTH_PORT + " with a saved token");
+        try (Auth a = new Auth(host, AUTH_PORT)) {
+            String acct = a.token(account, token);
+            trace("login: token ok, account " + acct);
+            return new Login(acct, a.cookie(), token);
+        }
+    }
+
+    /** Connects to the game server with a login; waits until the server has let it in. */
+    public static Client connect(String host, Login login, Events events) throws IOException, InterruptedException {
+        trace("game: connecting to " + host + ":" + GAME_PORT);
+        Session s = new Session(new InetSocketAddress(InetAddress.getByName(host), GAME_PORT), login.account, login.cookie);
+        return start(s, events);
+    }
+
+    /** Starts on a session (tests make their own). */
+    public static Client start(Session s, Events events) throws IOException, InterruptedException {
+        Client c = new Client(s, events);
+        s.setListener(c);
+        boolean ok = s.awaitConnected(15000);
+        trace("game: " + (ok ? "connected" : "not connected, error " + s.error()));
+        if (!ok) {
+            int e = s.error();
+            s.close();
+            throw new IOException(e > 0 && e < Session.ERRORS.length ? Session.ERRORS[e] : "the game server didn't answer");
+        }
+        return c;
+    }
+
+    public final Session session;
+    public final World world;
+    private final Events events;
+    private final Map<Integer, Object[]> widgets = new HashMap<Integer, Object[]>();
+    private int charlist = -1, gameui = -1, mapview = -1;
+    private final List<String> chars = new ArrayList<String>();
+    private volatile long player = -1;
+    private volatile Coord mapCentre;
+    private final ArrayDeque<String> log = new ArrayDeque<String>();
+    private final Panels panels = new Panels();
+
+    /** A line in the phone's log (Android Studio's Logcat, filter "salempocket"): how far a session got. */
+    public static void trace(String s) {
+        System.out.println("salempocket: " + s);
+    }
+
+    private Client(Session s, Events events) {
+        this.session = s;
+        this.world = s.world;
+        this.events = events;
+        widgets.put(0, new Object[] {"root", -1});
+    }
+
+    /* ---------------------------------------------------------------- what the app can do */
+
+    public synchronized List<String> characters() {
+        return new ArrayList<String>(chars);
+    }
+
+    /** Plays a character from the list. */
+    public synchronized void play(String name) {
+        if (charlist < 0)
+            throw new IllegalStateException("no character list");
+        trace("play " + name);
+        session.wdgmsg(charlist, "play", name);
+    }
+
+    /** Your character's object id, or -1 before the game screen is up. */
+    public long player() {
+        return player;
+    }
+
+    public boolean inGame() {
+        return mapview >= 0;
+    }
+
+    /** Where you are (game units), or the map view's centre if your object isn't known yet; null before the game. */
+    public Coord where() {
+        World.Gob g = world.gob(player);
+        if (g != null) {
+            double[] p = g.pos(System.currentTimeMillis());
+            return new Coord((int) p[0], (int) p[1]);
+        }
+        return mapCentre;
+    }
+
+    /** Walks to a place (game units), as a left click on the ground does. */
+    public synchronized void walk(Coord to) {
+        if (mapview < 0)
+            return;
+        session.wdgmsg(mapview, "click", new Coord(0, 0), to, 1, 0);
+    }
+
+    /** Right-clicks an object (interact: open, pick, talk...), as the desktop client does. */
+    public synchronized void interact(World.Gob g) {
+        if (mapview < 0)
+            return;
+        session.wdgmsg(mapview, "click", new Coord(0, 0), g.rc, 3, 0, 0, (int) g.id, g.rc, 0, -1);
+    }
+
+    /* ---------------------------------------------------------------- your things */
+
+    /** Your inventory, open containers, equipment and held item, as they are now. */
+    public synchronized Panels.View panels() {
+        return panels.view();
+    }
+
+    /** The right-click menu that's open, or null. */
+    public synchronized Panels.Menu menu() {
+        return panels.menu;
+    }
+
+    /** Chooses an option of the right-click menu (its number in the list). */
+    public synchronized void choose(Panels.Menu m, int option) {
+        if (panels.menu != m)
+            return;
+        session.wdgmsg(m.id, "cl", option, 0);
+        panels.menu = null;
+    }
+
+    /** Closes the right-click menu without choosing. */
+    public synchronized void cancelMenu(Panels.Menu m) {
+        if (panels.menu != m)
+            return;
+        session.wdgmsg(m.id, "cl", -1);
+        panels.menu = null;
+    }
+
+    /** Picks an item up onto your cursor (as a left click on it does); with something held, they swap or stack. */
+    public synchronized void take(Panels.Item it) {
+        if (panels.item(it.id) != null)
+            session.wdgmsg(it.id, "take", new Coord(0, 0));
+    }
+
+    /** Moves an item to the other place it can go: between your inventory and an open container (shift-click). */
+    public synchronized void transfer(Panels.Item it) {
+        if (panels.item(it.id) != null)
+            session.wdgmsg(it.id, "transfer", new Coord(0, 0));
+    }
+
+    /** Opens an item's own right-click menu (eat, drink, open, split...). */
+    public synchronized void itemMenu(Panels.Item it) {
+        if (panels.item(it.id) != null)
+            session.wdgmsg(it.id, "iact", new Coord(0, 0));
+    }
+
+    /** Uses the held item on an item (as a right click on it while holding something does). */
+    public synchronized void useHeldOn(Panels.Item it) {
+        if (panels.item(it.id) != null)
+            session.wdgmsg(it.id, "itemact", 0);
+    }
+
+    /** Puts the held item into an inventory at a square (into the first empty one if `sq` is null). */
+    public synchronized boolean place(int inv, Coord sq) {
+        Panels.Inv v = panels.inv(inv);
+        if (v == null)
+            return false;
+        if (sq == null)
+            sq = v.free();
+        if (sq == null)
+            return false;
+        session.wdgmsg(inv, "drop", sq);
+        return true;
+    }
+
+    /** Puts the held item into your inventory's first empty square. */
+    public synchronized boolean putAway() {
+        return panels.mainInv >= 0 && place(panels.mainInv, null);
+    }
+
+    /** Equips the held item: in a slot, or wherever it goes (slot -1). */
+    public synchronized void equip(int slot) {
+        if (panels.equipory >= 0)
+            session.wdgmsg(panels.equipory, "drop", slot);
+    }
+
+    /** Drops the held item on the ground where you stand. */
+    public synchronized void dropHeld() {
+        Coord at = where();
+        if (mapview >= 0 && at != null)
+            session.wdgmsg(mapview, "drop", new Coord(0, 0), at, 0);
+    }
+
+    /** Uses the held item on something in the world (as a right click on it while holding something does). */
+    public synchronized void useHeldOn(World.Gob g) {
+        if (mapview >= 0)
+            session.wdgmsg(mapview, "itemact", new Coord(0, 0), g.rc, 0, (int) g.id, g.rc, -1);
+    }
+
+    /** Closes a container's window. */
+    public synchronized void close(Panels.Win w) {
+        if (panels.isWindow(w.id) && w.id >= 0)
+            session.wdgmsg(w.id, "close");
+    }
+
+    /** Stockpile: takes one onto your cursor. */
+    public synchronized void binTake(Panels.Bin b) {
+        if (panels.bin(b.id) != null)
+            session.wdgmsg(b.id, "click");
+    }
+
+    /** Stockpile: puts the held item in. */
+    public synchronized void binPut(Panels.Bin b) {
+        if (panels.bin(b.id) != null)
+            session.wdgmsg(b.id, "drop");
+    }
+
+    /** Stockpile: moves `n` between it and your inventory: in (dir 1) or out (dir -1). */
+    public synchronized void binMove(Panels.Bin b, int dir, int n) {
+        if (panels.bin(b.id) == null)
+            return;
+        for (int i = 0; i < n; i++)
+            session.wdgmsg(b.id, "xfer2", dir, 1);
+    }
+
+    /** Keeps the map around you coming: asks for the grids near you. Call every second or so. */
+    public void keepMap() {
+        Coord c = where();
+        if (c != null)
+            world.want(c, 1);
+    }
+
+    public synchronized List<String> recentMessages() {
+        return new ArrayList<String>(log);
+    }
+
+    public void logout() {
+        session.close();
+    }
+
+    private synchronized void say(String s) {
+        log.addLast(s);
+        while (log.size() > 50)
+            log.removeFirst();
+        events.message(s);
+    }
+
+    /* ---------------------------------------------------------------- the server's widgets */
+
+    private static String base(String type) {
+        int i = type.indexOf(':');
+        return i < 0 ? type : type.substring(0, i);
+    }
+
+    @Override
+    public synchronized void newWidget(int id, String type, int parent, Object[] pargs, Object[] cargs) {
+        String t = base(type);
+        widgets.put(id, new Object[] {t, parent});
+        Object[] pw = widgets.get(parent);
+        if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
+            if (t.equals("sm"))
+                events.menu(panels.menu);
+            else
+                events.panels();
+            return;
+        }
+        if (widgets.size() < 80 || t.equals("gameui") || t.equals("mapview") || t.equals("charlist"))
+            trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") ? " " + java.util.Arrays.deepToString(cargs) : ""));
+        switch (t) {
+            case "charlist":
+                charlist = id;
+                chars.clear();
+                break;
+            case "gameui":
+                gameui = id;
+                if (cargs.length > 1 && cargs[1] instanceof Integer)
+                    player = ((Integer) cargs[1]) & 0xffffffffL;
+                break;
+            case "mapview":
+                mapview = id;
+                if (cargs.length > 1 && cargs[1] instanceof Coord)
+                    mapCentre = (Coord) cargs[1];
+                if (cargs.length > 2 && cargs[2] instanceof Integer && (Integer) cargs[2] != -1)
+                    player = ((Integer) cargs[2]) & 0xffffffffL;
+                if (mapCentre != null)
+                    world.want(mapCentre, 1);
+                events.inGame();
+                break;
+            default:
+                break;
+        }
+    }
+
+    @Override
+    public synchronized void widgetMessage(int id, String name, Object[] args) {
+        Panels.Menu m = panels.menu;
+        if (panels.message(id, name, args)) {
+            if (m != null && panels.menu == null)
+                events.menu(null);
+            else
+                events.panels();
+            return;
+        }
+        if (id == charlist && name.equals("add") && args.length > 0) {
+            chars.add(String.valueOf(args[0]));
+            events.characters(new ArrayList<String>(chars));
+        } else if (id == mapview && name.equals("move") && args.length > 0 && args[0] instanceof Coord) {
+            mapCentre = (Coord) args[0];
+        } else if (id == gameui && (name.equals("err") || name.equals("msg")) && args.length > 0) {
+            say(String.valueOf(args[0]));
+        } else if (name.equals("msg") && args.length > 0 && args[0] instanceof String && isChat(id)) {
+            say(args.length > 1 ? args[1] + ": " + args[0] : String.valueOf(args[0]));
+        }
+    }
+
+    private boolean isChat(int id) {
+        Object[] w = widgets.get(id);
+        return w != null && ((String) w[0]).contains("chat");
+    }
+
+    @Override
+    public synchronized void destroyWidget(int id) {
+        /* a widget's children go with it (the server only names the top one) */
+        List<Integer> kids = new ArrayList<Integer>();
+        for (Map.Entry<Integer, Object[]> e : widgets.entrySet())
+            if (((Integer) e.getValue()[1]) == id && e.getKey() != id)
+                kids.add(e.getKey());
+        for (int k : kids)
+            destroyWidget(k);
+        widgets.remove(id);
+        Panels.Menu m = panels.menu;
+        if (panels.destroyed(id)) {
+            if (m != null && panels.menu == null)
+                events.menu(null);
+            else
+                events.panels();
+        }
+        if (id == charlist)
+            charlist = -1;
+        if (id == mapview)
+            mapview = -1;
+        if (id == gameui)
+            gameui = -1;
+    }
+
+    @Override
+    public void closed(int error) {
+        trace("session ended, error " + error);
+        events.ended(error == 0 ? "logged out" : error < Session.ERRORS.length ? Session.ERRORS[error] : "error " + error);
+    }
+}

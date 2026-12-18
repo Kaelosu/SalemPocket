@@ -1,0 +1,4 @@
+// Salem Pocket: a prototype Android client for Salem (top-down 2D map), on the network code of Custom-Salem.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

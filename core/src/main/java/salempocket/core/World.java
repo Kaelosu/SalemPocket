@@ -1,0 +1,441 @@
+/*
+ *  Salem Pocket core. Adapted from the Salem game client (haven.MCache, haven.OCache, haven.LinMove, haven.Defrag),
+ *  Copyright (C) 2009 Fredrik Tolf and Björn Johannessen, via DonnEssime's Custom-Salem.
+ *  Licensed under the GNU Lesser General Public License, version 3 (see LGPL-3 at the project root).
+ */
+package salempocket.core;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * What the client knows of the world: the map grids around you (tile types and heights), the tile types' names,
+ * resource names, and every object in view with where it is and where it's walking. Filled by {@link Session} from
+ * the network; read by the screen. All public reads take the lock and return copies.
+ */
+public final class World {
+    public static final int TILE = 11, GRID = 100;
+
+    /** One 100 x 100 tile map grid. */
+    public static final class Grid {
+        public final Coord gc;
+        public final int[] tiles = new int[GRID * GRID];
+        public final int[] z = new int[GRID * GRID];
+        public long id;
+        public String name;
+        /** Different for every grid that arrives (a grid sent again is a new one): for the screen's picture caches. */
+        public int seq;
+
+        Grid(Coord gc) {
+            this.gc = gc;
+        }
+
+        public int tile(int x, int y) {
+            return tiles[x + y * GRID];
+        }
+
+        public int height(int x, int y) {
+            return z[x + y * GRID];
+        }
+    }
+
+    /** An object: a creature, a person, a tree, a building, an item on the ground... */
+    public static final class Gob {
+        public final long id;
+        public int frame;
+        /** Its place in game units, and facing (radians). */
+        public Coord rc = new Coord(0, 0);
+        public double angle;
+        /** Its look: a resource id (a plain drawable, or a composite's base for people and creatures). */
+        public int resId = -1;
+        public boolean composite;
+        /** Walking: from s to t over c steps of 60 ms, a fraction a of the way so far (when it started, for between steps). */
+        Coord ls, lt;
+        int lc;
+        double la;
+        long lAt;
+        public String speech;
+        public String buddy;
+        public int health = 4;
+        /** Sprite data that came with its resource (a growth stage, a size...), or null. */
+        public byte[] sdt;
+        /** Raised by this much (game units). */
+        public float zoff;
+        /** A composite's parts: models with their textures ({@link Mod}), things held or worn ({@link Equ}), and poses. */
+        public List<Mod> mods = java.util.Collections.emptyList();
+        public List<Equ> equ = java.util.Collections.emptyList();
+        /** Pose resources (animations) and their sprite data; the changing pose sequence number. */
+        public List<int[]> poses = java.util.Collections.emptyList();
+        public int poseSeq;
+        /** Goes up with every change to its looks. */
+        public int looks;
+
+        Gob(long id, int frame) {
+            this.id = id;
+            this.frame = frame;
+        }
+
+        /** Where it is now, game units: on its walk if it is walking. */
+        public double[] pos(long now) {
+            if (ls == null || lc <= 0)
+                return new double[] {rc.x, rc.y};
+            double a = la + ((now - lAt) / 1000.0) / (lc * 0.06) * 0.9;
+            if (a > 1)
+                a = 1;
+            return new double[] {ls.x + (lt.x - ls.x) * a, ls.y + (lt.y - ls.y) * a};
+        }
+
+        public boolean moving() {
+            return ls != null;
+        }
+
+        Gob copy() {
+            Gob g = new Gob(id, frame);
+            g.rc = rc;
+            g.angle = angle;
+            g.resId = resId;
+            g.composite = composite;
+            g.ls = ls;
+            g.lt = lt;
+            g.lc = lc;
+            g.la = la;
+            g.lAt = lAt;
+            g.speech = speech;
+            g.buddy = buddy;
+            g.health = health;
+            g.sdt = sdt;
+            g.zoff = zoff;
+            g.mods = mods;
+            g.equ = equ;
+            g.poses = poses;
+            g.poseSeq = poseSeq;
+            g.looks = looks;
+            return g;
+        }
+    }
+
+    /** A composite's model: a mesh resource and the resources whose materials paint it. */
+    public static final class Mod {
+        public final int res;
+        public final int[] tex;
+
+        public Mod(int res, int[] tex) {
+            this.res = res;
+            this.tex = tex;
+        }
+    }
+
+    /** Something a composite holds or wears: a kind (0 a model, 1 a light), the bone it's at, its resource, an offset. */
+    public static final class Equ {
+        public final int type, res;
+        public final String at;
+        public final float[] off;
+
+        public Equ(int type, String at, int res, float[] off) {
+            this.type = type;
+            this.at = at;
+            this.res = res;
+            this.off = off;
+        }
+    }
+
+    private final Map<Coord, Grid> grids = new HashMap<Coord, Grid>();
+    private final Map<Coord, long[]> requests = new HashMap<Coord, long[]>();
+    private final String[] tilesets = new String[256];
+    private final int[] tilesetVers = new int[256];
+    private final Map<Integer, Integer> resVers = new HashMap<Integer, Integer>();
+    private int gridSeq;
+    private final Map<Integer, String> resNames = new HashMap<Integer, String>();
+    private final Map<Long, Gob> gobs = new HashMap<Long, Gob>();
+    private final Map<Long, Integer> deleted = new HashMap<Long, Integer>();
+    private final Map<Integer, Defrag> frags = new HashMap<Integer, Defrag>();
+    /** Goes up when anything the screen shows changes. */
+    public volatile int version;
+
+    /* ---------------------------------------------------------------- reads, for the screen */
+
+    public synchronized Grid grid(Coord gc) {
+        return grids.get(gc);
+    }
+
+    public synchronized List<Grid> grids() {
+        return new ArrayList<Grid>(grids.values());
+    }
+
+    public synchronized String tileset(int id) {
+        return id >= 0 && id < 256 ? tilesets[id] : null;
+    }
+
+    public synchronized String resName(int id) {
+        return resNames.get(id);
+    }
+
+    public synchronized int tilesetVersion(int id) {
+        return id >= 0 && id < 256 && tilesets[id] != null ? tilesetVers[id] : -1;
+    }
+
+    public synchronized int resVersion(int id) {
+        Integer v = resVers.get(id);
+        return v == null ? -1 : v;
+    }
+
+    /** The tile type number at a tile position (tiles, not game units), or -1 if that grid isn't here. */
+    public synchronized int tileNum(int tx, int ty) {
+        Grid g = grids.get(new Coord(Math.floorDiv(tx, GRID), Math.floorDiv(ty, GRID)));
+        if (g == null)
+            return -1;
+        return g.tile(tx - g.gc.x * GRID, ty - g.gc.y * GRID);
+    }
+
+    public synchronized Gob gob(long id) {
+        Gob g = gobs.get(id);
+        return g == null ? null : g.copy();
+    }
+
+    public synchronized List<Gob> gobs() {
+        List<Gob> l = new ArrayList<Gob>(gobs.size());
+        for (Gob g : gobs.values())
+            l.add(g.copy());
+        return l;
+    }
+
+    /** The tile type's name under a game-unit position, or null if that grid isn't here. */
+    public synchronized String tileAt(int x, int y) {
+        Coord tc = new Coord(x, y).div(TILE);
+        Grid g = grids.get(tc.div(GRID));
+        if (g == null)
+            return null;
+        return tilesets[g.tile(tc.x - g.gc.x * GRID, tc.y - g.gc.y * GRID)];
+    }
+
+    /* ---------------------------------------------------------------- the map */
+
+    synchronized void tilemap(Msg m) {
+        while (!m.eom()) {
+            int id = m.uint8();
+            String name = m.string();
+            tilesetVers[id] = m.uint16();
+            tilesets[id] = name;
+        }
+        version++;
+    }
+
+    synchronized void resId(int id, String name, int ver) {
+        resNames.put(id, name);
+        resVers.put(id, ver);
+        version++;
+    }
+
+    /** Asks for the grids around a place (game units) that aren't here: within `radius` grids. */
+    public synchronized void want(Coord pos, int radius) {
+        Coord gc = pos.div(TILE * GRID);
+        for (int dy = -radius; dy <= radius; dy++)
+            for (int dx = -radius; dx <= radius; dx++) {
+                Coord c = new Coord(gc.x + dx, gc.y + dy);
+                if (!grids.containsKey(c) && !requests.containsKey(c))
+                    requests.put(c, new long[] {0, 0});
+            }
+    }
+
+    /** The map requests due now (each grid asked at most once a second, 5 times): to send as MSG_MAPREQ. */
+    synchronized List<Coord> dueRequests(long now) {
+        List<Coord> out = new ArrayList<Coord>();
+        for (Iterator<Map.Entry<Coord, long[]>> it = requests.entrySet().iterator(); it.hasNext();) {
+            Map.Entry<Coord, long[]> e = it.next();
+            long[] r = e.getValue();
+            if (now - r[0] > 1000) {
+                r[0] = now;
+                if (++r[1] > 5)
+                    it.remove();
+                else
+                    out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
+    /** A map-data packet (part of a grid, the parts put back together by offset). */
+    synchronized void mapdata(Msg m, long now) {
+        int pkt = m.int32();
+        int off = m.uint16();
+        int len = m.uint16();
+        Defrag d = frags.get(pkt);
+        if (d == null)
+            frags.put(pkt, d = new Defrag(len));
+        d.add(m.blob, 8, m.blob.length - 8, off);
+        d.last = now;
+        if (d.done()) {
+            frags.remove(pkt);
+            grid(new Msg(0, d.blob));
+        }
+        for (Iterator<Defrag> it = frags.values().iterator(); it.hasNext();)
+            if (now - it.next().last > 10000)
+                it.remove();
+    }
+
+    private void grid(Msg m) {
+        Coord gc = m.coord();
+        if (!requests.containsKey(gc) && !grids.containsKey(gc))
+            return; /* not asked for (any more) */
+        requests.remove(gc);
+        Grid g = new Grid(gc);
+        String mm = m.string();
+        g.name = mm.isEmpty() ? null : mm;
+        int[] pfl = new int[256];
+        while (true) {
+            int p = m.uint8();
+            if (p == 255)
+                break;
+            pfl[p] = m.uint8();
+        }
+        Msg b = m.inflate();
+        g.id = b.int64();
+        for (int i = 0; i < g.tiles.length; i++)
+            g.tiles[i] = b.uint8();
+        for (int i = 0; i < g.z.length; i++)
+            g.z[i] = b.int16();
+        g.seq = ++gridSeq;
+        grids.put(gc, g);
+        version++;
+    }
+
+    synchronized void invalidate(Msg m) {
+        int t = m.uint8();
+        if (t == 0) {
+            Coord c = m.coord();
+            grids.remove(c);
+            requests.put(c, new long[] {0, 0});
+        } else if (t == 1) {
+            Coord ul = m.coord(), lr = m.coord();
+            for (Iterator<Coord> it = grids.keySet().iterator(); it.hasNext();) {
+                Coord c = it.next();
+                if (c.x < ul.x || c.y < ul.y || c.x > lr.x || c.y > lr.y)
+                    it.remove();
+            }
+            for (Iterator<Coord> it = requests.keySet().iterator(); it.hasNext();) {
+                Coord c = it.next();
+                if (c.x < ul.x || c.y < ul.y || c.x > lr.x || c.y > lr.y)
+                    it.remove();
+            }
+        } else if (t == 2) {
+            grids.clear();
+            requests.clear();
+        }
+        version++;
+    }
+
+    /** Puts a grid in directly (tests, previews). */
+    synchronized void putGrid(Grid g) {
+        g.seq = ++gridSeq;
+        grids.put(g.gc, g);
+        version++;
+    }
+
+    /* ---------------------------------------------------------------- objects */
+
+    /** The object an object-delta is about (made if new), or null if it was removed in a later frame. */
+    Gob gobFor(long id, int frame) {
+        Gob g = gobs.get(id);
+        if (g == null) {
+            Integer del = deleted.get(id);
+            if (del != null) {
+                if (del >= frame)
+                    return null;
+                deleted.remove(id);
+            }
+            g = new Gob(id, frame);
+            gobs.put(id, g);
+        }
+        return g;
+    }
+
+    void remove(long id, int frame) {
+        if (gobs.containsKey(id)) {
+            Integer del = deleted.get(id);
+            if (del == null || del < frame) {
+                gobs.remove(id);
+                deleted.put(id, frame);
+            }
+        }
+    }
+
+    void linbeg(Gob g, Coord s, Coord t, int c, long now) {
+        g.ls = s;
+        g.lt = t;
+        g.lc = c;
+        g.la = 0;
+        g.lAt = now;
+    }
+
+    void linstep(Gob g, int l, long now) {
+        if (g.ls == null)
+            return;
+        if (l < 0 || l >= g.lc) {
+            g.ls = null;
+        } else {
+            double a = (double) l / g.lc;
+            if (a > g.la) {
+                g.la = a;
+                g.lAt = now;
+            }
+        }
+    }
+
+    void changed() {
+        version++;
+    }
+
+    /** Puts a fragmented packet back together. */
+    static final class Defrag {
+        final byte[] blob;
+        long last;
+        private final int[] m1 = new int[20], m2 = new int[20];
+
+        Defrag(int len) {
+            blob = new byte[len];
+            m1[0] = 0;
+            m2[0] = len;
+            for (int i = 1; i < 20; i++)
+                m1[i] = -1;
+        }
+
+        private void addm(int a, int b) {
+            for (int i = 0; i < m1.length; i++)
+                if (m1[i] == -1) {
+                    m1[i] = a;
+                    m2[i] = b;
+                    return;
+                }
+            throw new IllegalStateException("too many missing pieces");
+        }
+
+        void add(byte[] src, int soff, int slen, int off) {
+            System.arraycopy(src, soff, blob, off, slen);
+            for (int i = 0; i < m1.length; i++) {
+                if (m1[i] == -1)
+                    continue;
+                int a = m1[i], b = m2[i], s1 = off, s2 = off + slen;
+                if (a >= s1 && b <= s2)
+                    m1[i] = -1;
+                else if (a >= s1 && a < s2 && b >= s2)
+                    m1[i] = s2;
+                else if (a < s1 && b >= s1 && b <= s2)
+                    m2[i] = s1;
+                else if (a < s1 && b > s2) {
+                    m2[i] = s1;
+                    addm(s2, b);
+                }
+            }
+        }
+
+        boolean done() {
+            for (int v : m1)
+                if (v != -1)
+                    return false;
+            return true;
+        }
+    }
+}

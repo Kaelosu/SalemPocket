@@ -1,0 +1,829 @@
+/*
+ *  Salem Pocket core. Licensed under the GNU Lesser General Public License, version 3 (see LGPL-3 at the project root).
+ *  The camera, object placement and sprite rules follow the Salem client (MapView's OrthoCam, PointedCam, Gob,
+ *  StaticSprite, Composited, and the game's tree and crop libraries), Copyright (C) 2009 Fredrik Tolf and Björn
+ *  Johannessen.
+ */
+package salempocket.core;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * The world in 3D, as the desktop client shows it: the ground as a height map painted with the game's tile
+ * textures, and every object as its own model, placed, turned and sized as the desktop places it, under the desktop's
+ * default camera (looking down at 30 degrees, turned 45 degrees, without perspective).
+ *
+ * Each frame, {@link #build} lists what to draw: ground pieces and model parts with their matrices. A renderer
+ * (OpenGL ES on the phone, a small software renderer in the tests) draws the list. Space here is the desktop's GL
+ * space: x east, y north (the game's y turned round), z up, one tile 11 units.
+ */
+public final class Scene3 {
+    public final World world;
+    public final ResLoader looks;
+    /** Paints the ground pictures (the same tile textures and blends as the 2D map). */
+    public final MapPainter painter;
+
+    /* ---------------------------------------------------------------- the camera */
+
+    public static final float DEFANGLE = -(float) Math.PI / 4;
+    /** Turn around the target (radians), height angle, half the view's width in units (the zoom), distance. */
+    public float angle = DEFANGLE, elev = (float) Math.PI / 6, field = (float) (100 * Math.sqrt(2)), dist = 500;
+    /** What the camera looks at, in game units. */
+    public double cx, cy;
+    /** The view's size in pixels. */
+    public int w = 1, h = 1;
+    public float[] view = M4.id(), proj = M4.id(), vp = M4.id(), ivp = M4.id();
+
+    public Scene3(World world, ResLoader looks, MapPainter painter) {
+        this.world = world;
+        this.looks = looks;
+        this.painter = painter;
+    }
+
+    public void zoom(float f) {
+        field = Math.max(25, Math.min(500, field / f));
+    }
+
+    /** Works out the camera's matrices for its target, turn, height angle and zoom. */
+    public void updateCamera() {
+        float cz = height(cx, cy) + 15;
+        view = M4.mul(M4.mul(M4.mul(M4.xlate(0, 0, -dist), M4.rot(-1, 0, 0, (float) Math.PI / 2 - elev)),
+                             M4.rot(0, 0, -1, (float) Math.PI / 2 + angle)),
+                      M4.xlate((float) -cx, (float) cy, -cz));
+        float aspect = (float) h / Math.max(1, w);
+        proj = M4.ortho(-field, field, -field * aspect, field * aspect, 1, 5000);
+        vp = M4.mul(proj, view);
+        float[] i = M4.invert(vp);
+        if (i != null)
+            ivp = i;
+    }
+
+    /* ---------------------------------------------------------------- the ground's height */
+
+    /** The ground's height at a tile corner (tile coordinates), or 0 where the map isn't here. */
+    public int tileZ(int tx, int ty) {
+        World.Grid g = world.grid(new Coord(Math.floorDiv(tx, World.GRID), Math.floorDiv(ty, World.GRID)));
+        return g == null ? 0 : g.height(tx - g.gc.x * World.GRID, ty - g.gc.y * World.GRID);
+    }
+
+    /** The ground's height at a place (game units), between the four corners around it as the desktop works it out. */
+    public float height(double px, double py) {
+        double tw = World.TILE;
+        int ux = (int) Math.floor(px / tw), uy = (int) Math.floor(py / tw);
+        float sx = (float) ((px - ux * tw) / tw), sy = (float) ((py - uy * tw) / tw);
+        return (1 - sy) * ((1 - sx) * tileZ(ux, uy) + sx * tileZ(ux + 1, uy)) + sy * ((1 - sx) * tileZ(ux, uy + 1) + sx * tileZ(ux + 1, uy + 1));
+    }
+
+    /* ---------------------------------------------------------------- screen and world */
+
+    /** Where a point (game units, height) shows on the screen: pixels x, y, and depth (smaller is nearer). */
+    public float[] toScreen(double gx, double gy, double z) {
+        float[] c = M4.apply(vp == null ? lastVp : vp, (float) gx, (float) -gy, (float) z, 1);
+        return new float[] {(c[0] / c[3] + 1) / 2 * w, (1 - c[1] / c[3]) / 2 * h, c[2] / c[3]};
+    }
+
+    /** The line of sight through a screen point: a start and a direction, in GL space. */
+    public float[][] ray(float sx, float sy) {
+        float nx = sx / w * 2 - 1, ny = 1 - sy / h * 2;
+        float[] a = M4.apply(ivp, nx, ny, -1, 1), b = M4.apply(ivp, nx, ny, 1, 1);
+        float[] p = {a[0] / a[3], a[1] / a[3], a[2] / a[3]};
+        float[] q = {b[0] / b[3], b[1] / b[3], b[2] / b[3]};
+        float[] d = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+        float l = (float) Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        return new float[][] {p, {d[0] / l, d[1] / l, d[2] / l}};
+    }
+
+    /** The place on the ground under a screen point (game units), or null if the line misses the ground. */
+    public Coord groundAt(float sx, float sy) {
+        float[][] r = ray(sx, sy);
+        float[] p = r[0], d = r[1];
+        /* walk along the line until it goes under the ground, then narrow down */
+        float t = 0, step = 2;
+        float prev = Float.NaN;
+        for (int i = 0; i < 6000; i++) {
+            float x = p[0] + d[0] * t, y = p[1] + d[1] * t, z = p[2] + d[2] * t;
+            float above = z - height(x, -y);
+            if (above <= 0 && !Float.isNaN(prev)) {
+                float lo = t - step, hi = t;
+                for (int k = 0; k < 20; k++) {
+                    float mid = (lo + hi) / 2;
+                    float zz = p[2] + d[2] * mid - height(p[0] + d[0] * mid, -(p[1] + d[1] * mid));
+                    if (zz > 0)
+                        lo = mid;
+                    else
+                        hi = mid;
+                }
+                return new Coord(Math.round(p[0] + d[0] * hi), Math.round(-(p[1] + d[1] * hi)));
+            }
+            prev = above;
+            t += step;
+        }
+        return null;
+    }
+
+    /* ---------------------------------------------------------------- what to draw */
+
+    /** A model part to draw: vertices, the triangles of one mesh, its material, and where it goes. */
+    public static final class Part {
+        public final Model.Geom geom;
+        public final short[] idx;
+        public final Model.Mat mat;
+        /** The resource the material is from (where "this resource's texture" is). */
+        public final Res matRes;
+        public final float[] xf;
+        public final long gob;
+
+        Part(Model.Geom geom, short[] idx, Model.Mat mat, Res matRes, float[] xf, long gob) {
+            this.geom = geom;
+            this.idx = idx;
+            this.mat = mat;
+            this.matRes = matRes;
+            this.xf = xf;
+            this.gob = gob;
+        }
+    }
+
+    /** A piece of ground: CHUNK x CHUNK tiles as a height mesh, painted with the 2D map's picture of them. */
+    public static final class Ground {
+        public final int kx, ky;
+        public final Model.Geom geom;
+        public final short[] idx;
+        /** What its picture depends on ({@link MapPainter#chunkStamp}); a new value means paint it again. */
+        public final long stamp;
+
+        Ground(int kx, int ky, Model.Geom geom, short[] idx, long stamp) {
+            this.kx = kx;
+            this.ky = ky;
+            this.geom = geom;
+            this.idx = idx;
+            this.stamp = stamp;
+        }
+
+        /** A key for its picture, the same as the 2D painter's. */
+        public Long key() {
+            return ((long) kx << 32) | (ky & 0xffffffffL);
+        }
+    }
+
+    /**
+     * Keeps track, for a renderer, of which ground pictures it has painted and from what: one is painted again when
+     * its map changes, or when it was painted while textures were still missing and more have arrived since.
+     */
+    public static final class Painted {
+        private final Map<Long, long[]> done = new HashMap<Long, long[]>();
+
+        public boolean needs(Ground g, int generation) {
+            long[] d = done.get(g.key());
+            return d == null || d[0] != g.stamp || (d[1] == 0 && d[2] != generation);
+        }
+
+        public void painted(Ground g, boolean complete, int generation) {
+            done.put(g.key(), new long[] {g.stamp, complete ? 1 : 0, generation});
+        }
+
+        public void forget(Long key) {
+            done.remove(key);
+        }
+
+        public void clear() {
+            done.clear();
+        }
+    }
+
+    public static final class Frame {
+        public float[] view, proj, vp;
+        /** Towards the sun (GL space, length one), and how much light comes from it and from all around. */
+        public final float[] sun = {-0.36f, -0.48f, 0.80f};
+        public float ambient = 0.55f, diffuse = 0.6f;
+        public final List<Ground> ground = new ArrayList<Ground>();
+        public final List<Part> solid = new ArrayList<Part>(), late = new ArrayList<Part>();
+        /** Objects whose models aren't here yet (game units and id): shown as markers. */
+        public final List<World.Gob> waiting = new ArrayList<World.Gob>();
+        /** Ground detail: pixels per tile in the ground pictures. */
+        public int det;
+    }
+
+    /** Where each object's model is (its matrix and model-space bounds), for tapping. */
+    private Map<Long, float[][]> placed = new HashMap<Long, float[][]>();
+    /** The last frame's placements (built on the drawing thread, read when tapping). */
+    private volatile Map<Long, float[][]> lastPlaced = new HashMap<Long, float[][]>();
+    private volatile Map<Long, List<Part>> lastParts = new HashMap<Long, List<Part>>();
+    /** The last frame's camera, for tapping from another thread. */
+    private volatile float[] lastIvp = M4.id(), lastVp = M4.id();
+    private final Map<Long, Ground> grounds = new LinkedHashMap<Long, Ground>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Ground> e) {
+            return size() > 200;
+        }
+    };
+    private final Map<String, Object[]> plantCache = new LinkedHashMap<String, Object[]>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) {
+            return size() > 2000;
+        }
+    };
+    /** Ground detail (pixels per tile) for the ground pictures. */
+    public int groundDetail = 32;
+
+    /** Lists everything to draw now, with the camera on (cx, cy). */
+    public Frame build(long player, long now) {
+        updateCamera();
+        Frame f = new Frame();
+        f.view = view;
+        f.proj = proj;
+        f.vp = vp;
+        f.det = groundDetail;
+        ground(f);
+        placed = new HashMap<Long, float[][]>();
+        for (World.Gob g : world.gobs()) {
+            double[] p = g.pos(now);
+            float z = height(p[0], p[1]) + g.zoff;
+            float[] xf = M4.mul(M4.xlate((float) p[0], (float) -p[1], z), M4.rot(0, 0, 1, (float) -g.angle));
+            if (!visible(p[0], p[1], z))
+                continue;
+            if (!object(f, g, xf, p, now))
+                f.waiting.add(g);
+        }
+        if (animated.size() > 0 && (now / 1000) % 10 == 0)
+            animated.keySet().retainAll(placed.keySet());
+        Map<Long, List<Part>> byGob = new HashMap<Long, List<Part>>();
+        for (List<Part> l : java.util.Arrays.asList(f.solid, f.late))
+            for (Part p : l) {
+                List<Part> x = byGob.get(p.gob);
+                if (x == null)
+                    byGob.put(p.gob, x = new ArrayList<Part>());
+                x.add(p);
+            }
+        lastParts = byGob;
+        lastPlaced = placed;
+        lastVp = vp;
+        lastIvp = ivp;
+        return f;
+    }
+
+    /** Whether a place is near enough the view to be worth drawing. */
+    private boolean visible(double gx, double gy, float z) {
+        float[] s = toScreen(gx, gy, z);
+        float m = Math.max(w, h) * 0.6f;
+        return s[0] > -m && s[0] < w + m && s[1] > -m && s[1] < h + m * 1.5f;
+    }
+
+    /** The resource behind a resource id, or null while it's on its way. */
+    private Res res(int id) {
+        String n = world.resName(id);
+        return n == null ? null : looks.get(n, world.resVersion(id));
+    }
+
+    /** Adds an object's parts; false if its model isn't here yet. */
+    private boolean object(Frame f, World.Gob g, float[] xf, double[] p, long now) {
+        Res r = res(g.resId);
+        if (r == null)
+            return false;
+        if (g.composite)
+            return composite(f, g, r, xf, now);
+        Model m = Model.of(r);
+        if (m == null)
+            return false;
+        float[] bounds = m.bounds.clone();
+        switch (m.sprite) {
+            case TREE: {
+                float s = g.sdt != null && g.sdt.length > 0 ? (g.sdt[0] & 0xff) / 100f : 1;
+                float[] sx = s == 1 ? xf : M4.mul(xf, M4.scale(s, s, s));
+                for (Model.Mesh me : m.staticMeshes(0xffff0000))
+                    add(f, new Part(m.geom(), me.idx, me.mat, r, sx, g.id));
+                for (int i = 0; i < 6; i++)
+                    bounds[i] *= s;
+                break;
+            }
+            case PLANT: {
+                int stage = g.sdt != null && g.sdt.length > 0 ? g.sdt[0] & 0xff : 0;
+                for (Object[] pm : plant(g, r, m, stage, p))
+                    add(f, new Part((Model.Geom) pm[0], (short[]) pm[1], (Model.Mat) pm[2], r, xf, g.id));
+                bounds = new float[] {-22, -22, 0, 22, 22, Math.max(4, m.bounds[5])};
+                break;
+            }
+            default: {
+                int fl = Model.spriteFlags(g.sdt);
+                for (Model.Mesh me : m.staticMeshes(fl))
+                    add(f, new Part(m.geom(), me.idx, me.mat, r, xf, g.id));
+                for (Model.Link l : m.links) {
+                    Res mr = looks.get(l.mesh, l.meshVer), tr = looks.get(l.mat, l.matVer);
+                    Model mm = Model.of(mr), tm = Model.of(tr);
+                    if (mm == null || tm == null)
+                        continue;
+                    Model.Mesh me = null;
+                    for (Model.Mesh x : mm.meshes)
+                        if (l.meshId < 0 || x.id == l.meshId) {
+                            me = x;
+                            break;
+                        }
+                    Model.Mat ma = null;
+                    for (Model.Mat x : tm.mats.values())
+                        if (l.matId < 0 || x.id == l.matId) {
+                            ma = x;
+                            break;
+                        }
+                    if (me != null && ma != null) {
+                        add(f, new Part(mm.geom(), me.idx, ma, tr, xf, g.id));
+                        for (int i = 0; i < 3; i++) {
+                            bounds[i] = Math.min(bounds[i], mm.bounds[i]);
+                            bounds[i + 3] = Math.max(bounds[i + 3], mm.bounds[i + 3]);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        placed.put(g.id, new float[][] {xf, bounds});
+        return true;
+    }
+
+    private static void add(Frame f, Part p) {
+        if (p.mat == null)
+            return;
+        (p.mat.late ? f.late : f.solid).add(p);
+    }
+
+    /**
+     * A crop: at its growth stage, many small plants scattered over the field square (the number the crop's own code
+     * gives), each turned at random, one of the stage's variants each, standing on the ground. As the game's plant
+     * library does it, with the same random numbers (seeded by the object's id).
+     */
+    private List<Object[]> plant(World.Gob g, Res r, Model m, int stage, double[] p) {
+        String key = g.id + "/" + r.name + "/" + stage + "/" + g.rc;
+        Object[] c = plantCache.get(key);
+        if (c != null) {
+            @SuppressWarnings("unchecked")
+            List<Object[]> l = (List<Object[]>) c[0];
+            return l;
+        }
+        List<Integer> refs = new ArrayList<Integer>();
+        for (Model.Mesh me : m.meshes)
+            if (me.id == stage && me.mat != null && !refs.contains(me.ref))
+                refs.add(me.ref);
+        List<Object[]> out = new ArrayList<Object[]>();
+        if (refs.isEmpty()) {
+            plantCache.put(key, new Object[] {out});
+            return out;
+        }
+        Random rnd = new Random(g.id);
+        float base = height(g.rc.x, g.rc.y);
+        Map<Model.Mat, List<float[]>> byMat = new LinkedHashMap<Model.Mat, List<float[]>>();
+        Map<Model.Mat, List<Short>> idxByMat = new HashMap<Model.Mat, List<Short>>();
+        float[] P = m.geom().pos, N = m.geom().nrm, U = m.geom().uv;
+        for (int i = 0; i < m.plants; i++) {
+            float ox = rnd.nextFloat() * 44 - 22, oy = rnd.nextFloat() * 44 - 22;
+            float oz = height(g.rc.x + ox, g.rc.y + oy) - base;
+            double a = rnd.nextDouble() * Math.PI * 2;
+            float s = (float) Math.sin(a), co = (float) Math.cos(a);
+            int ref = refs.get(rnd.nextInt(refs.size()));
+            for (Model.Mesh me : m.meshes) {
+                if (me.ref != ref || me.id != stage || me.mat == null)
+                    continue;
+                List<float[]> vs = byMat.get(me.mat);
+                if (vs == null) {
+                    byMat.put(me.mat, vs = new ArrayList<float[]>());
+                    idxByMat.put(me.mat, new ArrayList<Short>());
+                }
+                List<Short> is = idxByMat.get(me.mat);
+                Map<Integer, Integer> remap = new HashMap<Integer, Integer>();
+                for (short sv : me.idx) {
+                    int v = sv & 0xffff;
+                    Integer nvx = remap.get(v);
+                    if (nvx == null) {
+                        float x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+                        float nx = N[v * 3], ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+                        vs.add(new float[] {x * co - y * s + ox, (y * co + x * s) - oy, z + oz, nx * co - ny * s, ny * co + nx * s, nz,
+                            U[v * 2], U[v * 2 + 1]});
+                        nvx = vs.size() - 1;
+                        remap.put(v, nvx);
+                    }
+                    is.add((short) (int) nvx);
+                }
+            }
+        }
+        for (Map.Entry<Model.Mat, List<float[]>> e : byMat.entrySet()) {
+            List<float[]> vs = e.getValue();
+            if (vs.size() > 65535)
+                continue;
+            float[] pos = new float[vs.size() * 3], nrm = new float[vs.size() * 3], uv = new float[vs.size() * 2];
+            for (int i = 0; i < vs.size(); i++) {
+                float[] v = vs.get(i);
+                System.arraycopy(v, 0, pos, i * 3, 3);
+                System.arraycopy(v, 3, nrm, i * 3, 3);
+                System.arraycopy(v, 6, uv, i * 2, 2);
+            }
+            List<Short> is = idxByMat.get(e.getKey());
+            short[] idx = new short[is.size()];
+            for (int i = 0; i < idx.length; i++)
+                idx[i] = is.get(i);
+            out.add(new Object[] {new Model.Geom(vs.size(), pos, nrm, uv), idx, e.getKey()});
+        }
+        plantCache.put(key, new Object[] {out});
+        return out;
+    }
+
+    /** An animated object's state: its pose, the animations playing, and its moved vertices. */
+    static final class Animated {
+        Model base;
+        List<int[]> poses;
+        int poseSeq = -1;
+        boolean posesReady;
+        final List<Pose.Playing> playing = new ArrayList<Pose.Playing>();
+        Pose pose;
+        long last;
+        final Map<Model, Model.Geom> skinned = new HashMap<Model, Model.Geom>();
+    }
+
+    private final Map<Long, Animated> animated = new HashMap<Long, Animated>();
+    private final Map<Model, Pose> restPoses = new java.util.WeakHashMap<Model, Pose>();
+    /** Animations on (false: everything stands in its resting pose). */
+    public boolean animate = true;
+
+    private Pose rest(Model m) {
+        Pose p = restPoses.get(m);
+        if (p == null)
+            restPoses.put(m, p = new Pose(m));
+        return p;
+    }
+
+    /** How fast an object walks (units per second), for animations made for a walking speed. */
+    static double speed(World.Gob g) {
+        if (g.ls == null || g.lc <= 0)
+            return 0;
+        return Math.hypot(g.lt.x - g.ls.x, g.lt.y - g.ls.y) / (g.lc * 0.06) * 0.9;
+    }
+
+    /** Brings an object's pose up to now: the server's chosen animations, played on from where they were. */
+    private Pose pose(World.Gob g, Model bm, long now) {
+        Animated a = animated.get(g.id);
+        if (a == null || a.base != bm) {
+            animated.put(g.id, a = new Animated());
+            a.base = bm;
+            a.pose = new Pose(bm);
+            a.last = now;
+        }
+        if (a.poseSeq != g.poseSeq || a.poses != g.poses || !a.posesReady) {
+            a.poseSeq = g.poseSeq;
+            a.poses = g.poses;
+            a.playing.clear();
+            a.posesReady = true;
+            for (int[] pr : g.poses) {
+                Model pm = Model.of(res(pr[0]));
+                if (pm == null) {
+                    if (res(pr[0]) == null)
+                        a.posesReady = false; /* still on its way: try again next frame */
+                    continue;
+                }
+                int mask = 0;
+                for (int i = 1; i < pr.length && i < 5; i++)
+                    mask |= pr[i] << ((i - 1) * 8);
+                Pose.select(pm, pr.length > 1 ? mask : 0, a.playing);
+            }
+        }
+        float dt = Math.max(0, Math.min(0.5f, (now - a.last) / 1000f));
+        a.last = now;
+        double sp = speed(g);
+        a.pose.reset();
+        if (animate)
+            for (Pose.Playing p : a.playing) {
+                p.tick(dt, sp);
+                a.pose.apply(p.anim, p.time);
+            }
+        a.pose.build();
+        return a.pose;
+    }
+
+    /**
+     * A person or creature: a skeleton (the base resource), models painted with the materials of their texture
+     * resources and moved with the skeleton's pose, and things held or worn at bones.
+     */
+    private boolean composite(Frame f, World.Gob g, Res base, float[] xf, long now) {
+        Model bm = Model.of(base);
+        boolean any = false;
+        float[] bounds = null;
+        Pose pose = bm != null && bm.skel != null ? pose(g, bm, now) : null;
+        Pose rest = pose == null ? null : rest(bm);
+        Animated an = pose == null ? null : animated.get(g.id);
+        for (World.Mod md : g.mods) {
+            Res mr = res(md.res);
+            Model mm = Model.of(mr);
+            if (mm == null || mm.meshes.isEmpty())
+                continue;
+            Model.Mesh me = mm.meshes.get(0);
+            Model.Geom geom = mm.geom();
+            if (pose != null && mm.bones != null) {
+                Model.Geom old = an.skinned.get(mm);
+                geom = pose.skin(mm, rest, old);
+                an.skinned.put(mm, geom);
+            }
+            for (int t : md.tex) {
+                Res tr = res(t);
+                Model tm = Model.of(tr);
+                if (tm == null)
+                    continue;
+                for (Model.Mat ma : sorted(tm.mats))
+                    add(f, new Part(geom, me.idx, ma, tr, xf, g.id));
+                any = true;
+            }
+            bounds = grow(bounds, mm.bounds);
+        }
+        if (pose != null) {
+            float[][] mats = null;
+            for (World.Equ e : g.equ) {
+                if (e.type != 0)
+                    continue;
+                Res er = res(e.res);
+                Model em = Model.of(er);
+                if (em == null)
+                    continue;
+                if (mats == null) {
+                    mats = new float[pose.nb][];
+                    for (int i = 0; i < pose.nb; i++)
+                        mats[i] = pose.bone(i);
+                }
+                float[] at = attach(bm, mats, em, e.at);
+                if (at == null)
+                    continue;
+                float[] exf = M4.mul(M4.mul(xf, at), M4.xlate(e.off[0], e.off[1], e.off[2]));
+                for (Model.Mesh me : em.staticMeshes(0xffff0000))
+                    add(f, new Part(em.geom(), me.idx, me.mat, er, exf, g.id));
+            }
+        }
+        if (bounds == null)
+            bounds = new float[] {-4, -4, 0, 4, 4, 16};
+        placed.put(g.id, new float[][] {xf, bounds});
+        return any;
+    }
+
+    private static List<Model.Mat> sorted(Map<Integer, Model.Mat> m) {
+        List<Integer> ids = new ArrayList<Integer>(m.keySet());
+        java.util.Collections.sort(ids);
+        List<Model.Mat> l = new ArrayList<Model.Mat>();
+        for (int i : ids)
+            l.add(m.get(i));
+        return l;
+    }
+
+    static float[] grow(float[] a, float[] b) {
+        if (a == null)
+            return b.clone();
+        float[] r = a.clone();
+        for (int i = 0; i < 3; i++) {
+            r[i] = Math.min(r[i], b[i]);
+            r[i + 3] = Math.max(r[i + 3], b[i + 3]);
+        }
+        return r;
+    }
+
+    /** Each bone's matrix in the skeleton's resting pose (its place and turn from its parents). */
+    static float[][] restPose(Model m) {
+        float[][] r = new float[m.skel.length][];
+        for (Model.Bone b : m.skel) {
+            float[] local = M4.mul(M4.xlate(b.pos[0], b.pos[1], b.pos[2]), M4.rot(b.rax[0], b.rax[1], b.rax[2], b.rang));
+            r[b.idx] = b.parent < 0 ? local : M4.mul(r[b.parent], local);
+        }
+        return r;
+    }
+
+    /** Where a thing attaches: its own attachment program for that name if it has one, else the skeleton's bone. */
+    static float[] attach(Model skel, float[][] pose, Model thing, String at) {
+        Model.BoneOff bo = thing.boneOffs.get(at);
+        if (bo == null) {
+            int b = skel.bone(at);
+            return b < 0 ? null : pose[b];
+        }
+        float[] m = M4.id();
+        for (Object[] op : bo.prog) {
+            int k = (Integer) op[0];
+            if (k == 0) {
+                m = M4.mul(m, M4.xlate((Float) op[1], (Float) op[2], (Float) op[3]));
+            } else if (k == 1) {
+                float ax = (Float) op[2], ay = (Float) op[3], az = (Float) op[4];
+                float l = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+                if (l > 0)
+                    m = M4.mul(m, M4.rot(ax / l, ay / l, az / l, (Float) op[1]));
+            } else if (k == 2) {
+                int b = skel.bone((String) op[1]);
+                if (b < 0)
+                    return null;
+                m = M4.mul(m, pose[b]);
+            }
+            /* 3 (turn to point from one bone to another): left as it is in the resting pose */
+        }
+        return m;
+    }
+
+    /* ---------------------------------------------------------------- the ground */
+
+    private void ground(Frame f) {
+        /* the ground under the screen's corners, and a margin */
+        double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
+        float cz = height(cx, cy);
+        for (int[] c : new int[][] {{0, 0}, {w, 0}, {0, h}, {w, h}, {w / 2, h / 2}}) {
+            float[][] r = ray(c[0], c[1]);
+            for (float zz : new float[] {cz - 60, cz + 60}) {
+                if (Math.abs(r[1][2]) < 1e-4)
+                    continue;
+                float t = (zz - r[0][2]) / r[1][2];
+                double gx = r[0][0] + r[1][0] * t, gy = -(r[0][1] + r[1][1] * t);
+                x0 = Math.min(x0, gx);
+                y0 = Math.min(y0, gy);
+                x1 = Math.max(x1, gx);
+                y1 = Math.max(y1, gy);
+            }
+        }
+        if (x0 > x1)
+            return;
+        int c = MapPainter.CHUNK;
+        int kx0 = Math.floorDiv((int) Math.floor(x0 / World.TILE) - 2, c), kx1 = Math.floorDiv((int) Math.ceil(x1 / World.TILE) + 2, c);
+        int ky0 = Math.floorDiv((int) Math.floor(y0 / World.TILE) - 2, c), ky1 = Math.floorDiv((int) Math.ceil(y1 / World.TILE) + 2, c);
+        if ((long) (kx1 - kx0 + 1) * (ky1 - ky0 + 1) > 400)
+            return; /* zoomed out too far to be sensible */
+        for (int ky = ky0; ky <= ky1; ky++)
+            for (int kx = kx0; kx <= kx1; kx++) {
+                long stamp = painter.chunkStamp(world, kx, ky, f.det);
+                if (stamp == 0)
+                    continue;
+                Long key = ((long) kx << 32) | (ky & 0xffffffffL);
+                Ground gr = grounds.get(key);
+                if (gr == null || gr.stamp != stamp)
+                    grounds.put(key, gr = groundMesh(kx, ky, stamp));
+                f.ground.add(gr);
+            }
+    }
+
+    /** A chunk's height mesh: a vertex at every tile corner, texture coordinates over its picture. */
+    private Ground groundMesh(int kx, int ky, long stamp) {
+        int c = MapPainter.CHUNK, n = c + 1;
+        int tx0 = kx * c, ty0 = ky * c;
+        float[] pos = new float[n * n * 3], nrm = new float[n * n * 3], uv = new float[n * n * 2];
+        int[][] z = new int[n + 2][n + 2];
+        for (int y = -1; y <= n; y++)
+            for (int x = -1; x <= n; x++)
+                z[y + 1][x + 1] = tileZ(tx0 + x, ty0 + y);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                int v = y * n + x;
+                pos[v * 3] = (tx0 + x) * World.TILE;
+                pos[v * 3 + 1] = -(ty0 + y) * World.TILE;
+                pos[v * 3 + 2] = z[y + 1][x + 1];
+                /* the slope from the neighbours (y turned round) */
+                float dx = (z[y + 1][x + 2] - z[y + 1][x]) / (2f * World.TILE), dy = -(z[y + 2][x + 1] - z[y][x + 1]) / (2f * World.TILE);
+                float l = (float) Math.sqrt(dx * dx + dy * dy + 1);
+                nrm[v * 3] = -dx / l;
+                nrm[v * 3 + 1] = -dy / l;
+                nrm[v * 3 + 2] = 1 / l;
+                uv[v * 2] = (float) x / c;
+                uv[v * 2 + 1] = (float) y / c;
+            }
+        short[] idx = new short[c * c * 6];
+        int k = 0;
+        for (int y = 0; y < c; y++)
+            for (int x = 0; x < c; x++) {
+                short a = (short) (y * n + x), b = (short) (y * n + x + 1), d = (short) ((y + 1) * n + x), e = (short) ((y + 1) * n + x + 1);
+                /* counter-clockwise seen from above (y is turned round) */
+                idx[k++] = a;
+                idx[k++] = d;
+                idx[k++] = b;
+                idx[k++] = b;
+                idx[k++] = d;
+                idx[k++] = e;
+            }
+        return new Ground(kx, ky, new Model.Geom(n * n, pos, nrm, uv), idx, stamp);
+    }
+
+    /* ---------------------------------------------------------------- textures */
+
+    /**
+     * The picture a part's material is painted with: a "tex" layer ({@link Model.Tex}) or an "image" layer
+     * ({@link Res.Image}), in the material's own resource or another. Null if it has none, or while it's on its way.
+     */
+    public Object texture(Part p) {
+        Model.TexRef t = p.mat.tex;
+        if (t == null)
+            return null;
+        Res r = t.res == null ? p.matRes : looks.get(t.res, t.ver);
+        if (r == null)
+            return null;
+        Model m = Model.of(r);
+        if (m != null)
+            return m.localTexture(r, t.id);
+        return r.image(t.id);
+    }
+
+    /** Whether a part's material has a texture that isn't here yet (then it waits rather than showing bare). */
+    public boolean textureMissing(Part p) {
+        return p.mat.tex != null && texture(p) == null;
+    }
+
+    /* ---------------------------------------------------------------- tapping */
+
+    /**
+     * The object under a screen point, or null. First the nearest object whose triangles the line of sight goes
+     * through; if none, the nearest whose box it goes through (boxes of small things made bigger, for fingers).
+     */
+    public World.Gob pick(float sx, float sy, long skip) {
+        float[][] r = ray(sx, sy);
+        long best = -1, boxBest = -1;
+        float bt = Float.MAX_VALUE, boxT = Float.MAX_VALUE;
+        Map<Long, List<Part>> parts = lastParts;
+        for (Map.Entry<Long, float[][]> e : lastPlaced.entrySet()) {
+            if (e.getKey() == skip)
+                continue;
+            float[] inv = M4.invert(e.getValue()[0]);
+            if (inv == null)
+                continue;
+            float[] b = e.getValue()[1].clone();
+            for (int i = 0; i < 2; i++) {
+                if (b[i + 3] - b[i] < 8) {
+                    float m = (b[i] + b[i + 3]) / 2;
+                    b[i] = m - 4;
+                    b[i + 3] = m + 4;
+                }
+            }
+            b[5] = Math.max(b[5], b[2] + 6);
+            float[] p = M4.apply(inv, r[0][0], r[0][1], r[0][2], 1), d = M4.apply(inv, r[1][0], r[1][1], r[1][2], 0);
+            float t = box(p, d, b);
+            if (t == Float.MAX_VALUE)
+                continue;
+            if (t < boxT) {
+                boxT = t;
+                boxBest = e.getKey();
+            }
+            List<Part> pl = parts.get(e.getKey());
+            if (pl == null)
+                continue;
+            for (Part pt : pl) {
+                float[] pinv = M4.invert(pt.xf);
+                if (pinv == null)
+                    continue;
+                float[] pp = M4.apply(pinv, r[0][0], r[0][1], r[0][2], 1), dd = M4.apply(pinv, r[1][0], r[1][1], r[1][2], 0);
+                float th = triangles(pt.geom, pt.idx, pp, dd);
+                if (th < bt) {
+                    bt = th;
+                    best = e.getKey();
+                }
+            }
+        }
+        long id = best >= 0 ? best : boxBest;
+        return id < 0 ? null : world.gob(id);
+    }
+
+    /** Where a line first enters a box (min x, y, z, max x, y, z), or MAX_VALUE if it misses. */
+    static float box(float[] p, float[] d, float[] b) {
+        float t0 = -Float.MAX_VALUE, t1 = Float.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(d[i]) < 1e-9) {
+                if (p[i] < b[i] || p[i] > b[i + 3])
+                    return Float.MAX_VALUE;
+            } else {
+                float a = (b[i] - p[i]) / d[i], c = (b[i + 3] - p[i]) / d[i];
+                t0 = Math.max(t0, Math.min(a, c));
+                t1 = Math.min(t1, Math.max(a, c));
+            }
+        }
+        return t0 <= t1 && t1 > 0 ? t0 : Float.MAX_VALUE;
+    }
+
+    /** Where a line first meets a mesh's triangles (either side), or MAX_VALUE. */
+    static float triangles(Model.Geom g, short[] idx, float[] o, float[] d) {
+        float best = Float.MAX_VALUE;
+        float[] P = g.pos;
+        for (int k = 0; k + 2 < idx.length; k += 3) {
+            int a = (idx[k] & 0xffff) * 3, b = (idx[k + 1] & 0xffff) * 3, c = (idx[k + 2] & 0xffff) * 3;
+            float e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2];
+            float e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
+            float px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+            float det = e1x * px + e1y * py + e1z * pz;
+            if (Math.abs(det) < 1e-9)
+                continue;
+            float inv = 1 / det;
+            float tx = o[0] - P[a], ty = o[1] - P[a + 1], tz = o[2] - P[a + 2];
+            float u = (tx * px + ty * py + tz * pz) * inv;
+            if (u < 0 || u > 1)
+                continue;
+            float qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+            float v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
+            if (v < 0 || u + v > 1)
+                continue;
+            float t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+            if (t > 0 && t < best)
+                best = t;
+        }
+        return best;
+    }
+
+    /** The top of an object on the screen (for its name and speech), or null if it isn't drawn. */
+    public float[] top(World.Gob g, long now) {
+        float[][] pl = lastPlaced.get(g.id);
+        double[] p = g.pos(now);
+        float z = height(p[0], p[1]) + g.zoff + (pl == null ? 10 : pl[1][5]);
+        return toScreen(p[0], p[1], z);
+    }
+}

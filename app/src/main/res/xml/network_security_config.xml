@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The game's resource server (pictures and textures) is plain HTTP, as for the desktop client. Only it may be. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">game.salemthegame.com</domain>
+    </domain-config>
+</network-security-config>

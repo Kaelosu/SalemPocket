@@ -1,0 +1,876 @@
+/*
+ *  Salem Pocket core tests. Licensed under the GNU Lesser General Public License, version 3.
+ */
+package salempocket.core;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.zip.Deflater;
+
+import javax.imageio.ImageIO;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+
+/**
+ * The core against fake servers that speak the game's protocols: a TLS login server, and a UDP game server that
+ * hands out a character list, a game screen, a map grid in fragments and some objects, and checks what the client
+ * sends back (session request, acknowledgements, "play", map requests, object acknowledgements, a walk).
+ * Usage: CoreTest <folder for keystore and pictures>
+ */
+public class CoreTest {
+    static int checks, fails;
+
+    /** The first folder of the game's own files (-Dsalempocket.realres=folder[:folder...]), or null. */
+    static String realres() {
+        String r = System.getProperty("salempocket.realres");
+        return r == null ? null : r.split(File.pathSeparator)[0];
+    }
+
+    static void check(boolean ok, String what) {
+        checks++;
+        if (!ok) {
+            fails++;
+            System.out.println("  FAIL: " + what);
+        } else {
+            System.out.println("  ok:   " + what);
+        }
+    }
+
+    public static void main(String[] a) throws Exception {
+        File dir = new File(a[0]);
+        dir.mkdirs();
+        messages();
+        resources(dir);
+        Test3D.run(dir, resBase);
+        login(dir);
+        game(dir);
+        System.out.println(fails == 0 ? "ALL " + checks + " CHECKS PASSED" : fails + " OF " + checks + " CHECKS FAILED");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+
+    /* ---------------------------------------------------------------- encodings */
+
+    static void messages() {
+        System.out.println("M1. the game's encodings, both ways");
+        Msg m = new Msg(0);
+        m.adduint8(200).adduint16(65000).addint32(-5).adduint32(4000000000L).addstring("Salem \u00e9").addcoord(new Coord(-3, 7));
+        m.addlist(1, "two", new Coord(3, 4), null, new byte[] {9, 8}, new Object[] {"in", 5});
+        Msg r = new Msg(0, m.blob);
+        check(r.uint8() == 200 && r.uint16() == 65000 && r.int32() == -5 && r.uint32() == 4000000000L, "numbers");
+        check(r.string().equals("Salem \u00e9") && r.coord().equals(new Coord(-3, 7)), "text and places");
+        Object[] l = r.list();
+        check(l.length == 6 && l[0].equals(1) && l[1].equals("two") && l[2].equals(new Coord(3, 4)) && l[3] == null
+              && Arrays.equals((byte[]) l[4], new byte[] {9, 8}) && ((Object[]) l[5])[1].equals(5), "a typed list: " + Arrays.deepToString(l));
+        Msg e = new Msg(0);
+        e.addint32(0x01020304);
+        e.addint32(0x05060708);
+        Msg e2 = new Msg(0, new byte[] {0, 0, 0, 4, 3, 2, 1, 8, 7, 6, 5});
+        e2.off = 3;
+        check(e2.int64() == 0x0506070801020304L, "a 64-bit number read from the middle of a message");
+        check(Session.seqLE(65535, 2) && !Session.seqLE(3, 1), "sequence numbers wrap");
+        check(new Coord(-1, -1).div(11).equals(new Coord(-1, -1)) && new Coord(10, 11).div(11).equals(new Coord(0, 1)), "tiles round down");
+    }
+
+    /* ---------------------------------------------------------------- the login server */
+
+    static void login(File dir) throws Exception {
+        System.out.println("L1. logging in over TLS with the server's certificate pinned");
+        File ks = new File(dir, "auth.p12");
+        ks.delete();
+        Process p = new ProcessBuilder("keytool", "-genkeypair", "-alias", "auth", "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
+                                       "-dname", "CN=Test Auth", "-keystore", ks.getPath(), "-storetype", "PKCS12", "-storepass", "secret",
+                                       "-keypass", "secret").redirectErrorStream(true).start();
+        p.getInputStream().readAllBytes();
+        p.waitFor();
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(ks)) {
+            store.load(in, "secret".toCharArray());
+        }
+        X509Certificate cert = (X509Certificate) store.getCertificate("auth");
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(store, "secret".toCharArray());
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        final SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(0, 5, InetAddress.getLoopbackAddress());
+        final List<String> seen = new CopyOnWriteArrayList<String>();
+        Thread srv = new Thread(() -> {
+            try {
+                for (int conn = 0; conn < 2; conn++) {
+                    try (SSLSocket s = (SSLSocket) ss.accept()) {
+                        InputStream in = s.getInputStream();
+                        OutputStream out = s.getOutputStream();
+                        while (true) {
+                            byte[] h = new byte[2];
+                            if (in.readNBytes(h, 0, 2) < 2)
+                                break;
+                            byte[] b = in.readNBytes(((h[0] & 0xff) << 8) | (h[1] & 0xff));
+                            Msg m = new Msg(0, b);
+                            String cmd = m.string();
+                            Msg rep = new Msg(0);
+                            if (cmd.equals("pw")) {
+                                String user = m.string();
+                                byte[] hash = m.bytes(32);
+                                seen.add("pw " + user + " " + Arrays.equals(hash, Auth.sha256("hunter2")));
+                                if (Arrays.equals(hash, Auth.sha256("hunter2")))
+                                    rep.addstring("ok").addstring("acct-" + user);
+                                else
+                                    rep.addstring("no").addstring("Wrong password");
+                            } else if (cmd.equals("cookie")) {
+                                rep.addstring("ok").addbytes(new byte[32]);
+                            } else if (cmd.equals("mktoken")) {
+                                byte[] t = new byte[32];
+                                Arrays.fill(t, (byte) 7);
+                                rep.addstring("ok").addbytes(t);
+                            }
+                            byte[] o = new byte[rep.blob.length + 2];
+                            o[0] = (byte) (rep.blob.length >> 8);
+                            o[1] = (byte) rep.blob.length;
+                            System.arraycopy(rep.blob, 0, o, 2, rep.blob.length);
+                            out.write(o);
+                            out.flush();
+                        }
+                    } catch (Exception e) {
+                        seen.add("server: " + e.getClass().getSimpleName());
+                    }
+                }
+            } catch (Exception e) {
+                /* done */
+            }
+        });
+        srv.setDaemon(true);
+        srv.start();
+        String host = "127.0.0.1";
+        int port = ss.getLocalPort();
+        try (Auth au = new Auth(host, port, Collections.singletonList(cert))) {
+            String acct = au.password("conne", "hunter2");
+            byte[] cookie = au.cookie();
+            byte[] token = au.newToken();
+            check(acct.equals("acct-conne") && cookie.length == 32 && token[0] == 7, "logged in: " + acct + ", cookie and token");
+            check(seen.contains("pw conne true"), "the password went as its SHA-256");
+            boolean refused = false;
+            try {
+                au.password("conne", "wrong");
+            } catch (Auth.Refused r) {
+                refused = r.getMessage().equals("Wrong password");
+            }
+            check(refused, "a wrong password gives the server's reason");
+        }
+        System.out.println("L2. a server whose certificate isn't the game's is refused");
+        boolean rejected = false;
+        try (Auth au = new Auth(host, port)) {
+            au.password("conne", "hunter2");
+        } catch (Exception e) {
+            rejected = true;
+        }
+        check(rejected, "refused with the game's own certificates pinned");
+        check(Auth.defaultPins().size() == 2, "the game's certificates ship with the app: " + Auth.defaultPins().size());
+        ss.close();
+    }
+
+    /* ---------------------------------------------------------------- the game server */
+
+    static final class Fake {
+        final DatagramSocket sk;
+        SocketAddress client;
+        int seq;
+        final List<Msg> got = new CopyOnWriteArrayList<Msg>();
+        volatile String sessUser;
+        volatile byte[] sessCookie;
+
+        Fake() throws Exception {
+            sk = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+            Thread t = new Thread(() -> {
+                byte[] buf = new byte[65536];
+                while (!sk.isClosed()) {
+                    try {
+                        DatagramPacket p = new DatagramPacket(buf, buf.length);
+                        sk.receive(p);
+                        client = p.getSocketAddress();
+                        Msg m = new Msg(buf[0] & 0xff, buf, 1, p.getLength() - 1);
+                        got.add(m);
+                        if (m.type == Session.MSG_SESS && sessUser == null) {
+                            Msg c = new Msg(0, m.blob);
+                            int v = c.uint16();
+                            String game = c.string();
+                            int pver = c.uint16();
+                            sessUser = v + " " + game + " " + pver + " " + c.string();
+                            sessCookie = c.bytes(c.uint16());
+                            send(new byte[] {Session.MSG_SESS, 0});
+                        }
+                    } catch (Exception e) {
+                        /* closed */
+                    }
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+        }
+
+        void send(byte[] b) throws Exception {
+            sk.send(new DatagramPacket(b, b.length, client));
+        }
+
+        /** Several reliable messages in one packet (each but the last with its length). */
+        void rel(int firstSeq, Msg... ms) throws Exception {
+            Msg p = new Msg(Session.MSG_REL);
+            p.adduint16(firstSeq);
+            for (int i = 0; i < ms.length; i++) {
+                if (i < ms.length - 1) {
+                    p.adduint8(ms[i].type | 0x80);
+                    p.adduint16(ms[i].blob.length);
+                } else {
+                    p.adduint8(ms[i].type);
+                }
+                p.addbytes(ms[i].blob);
+            }
+            byte[] b = new byte[p.blob.length + 1];
+            b[0] = (byte) p.type;
+            System.arraycopy(p.blob, 0, b, 1, p.blob.length);
+            send(b);
+        }
+
+        List<Msg> of(int type) {
+            List<Msg> l = new ArrayList<Msg>();
+            for (Msg m : got)
+                if (m.type == type)
+                    l.add(m);
+            return l;
+        }
+
+        /** The widget messages the client sent (from its reliable packets): "id name args...". */
+        List<String> wdgmsgs() {
+            List<String> l = new ArrayList<String>();
+            for (Msg m : of(Session.MSG_REL)) {
+                Msg c = new Msg(0, m.blob);
+                c.uint16();
+                int t = c.uint8();
+                if (t == Msg.RMSG_WDGMSG) {
+                    String s = c.uint16() + " " + c.string() + " " + Arrays.deepToString(c.list());
+                    if (!l.contains(s))
+                        l.add(s);
+                }
+            }
+            return l;
+        }
+    }
+
+    static Msg newwdg(int id, String type, int parent, Object[] pargs, Object... cargs) {
+        Msg m = new Msg(Msg.RMSG_NEWWDG);
+        m.adduint16(id).addstring(type).adduint16(parent).addlist(pargs).adduint8(Msg.T_END).addlist(cargs).adduint8(Msg.T_END);
+        return m;
+    }
+
+    static Msg wdgmsg(int id, String name, Object... args) {
+        Msg m = new Msg(Msg.RMSG_WDGMSG);
+        m.adduint16(id).addstring(name).addlist(args);
+        return m;
+    }
+
+    static Msg resid(int id, String name) {
+        return new Msg(Msg.RMSG_RESID).adduint16(id).addstring(name).adduint16(1);
+    }
+
+    static boolean waitFor(java.util.function.BooleanSupplier c, long ms) throws InterruptedException {
+        long end = System.currentTimeMillis() + ms;
+        while (!c.getAsBoolean()) {
+            if (System.currentTimeMillis() > end)
+                return false;
+            Thread.sleep(20);
+        }
+        return true;
+    }
+
+    static void game(File dir) throws Exception {
+        System.out.println("G1. connecting: the session request carries the account and cookie");
+        Fake f = new Fake();
+        final List<List<String>> charLists = new CopyOnWriteArrayList<List<String>>();
+        final List<String> said = new CopyOnWriteArrayList<String>();
+        final boolean[] inGame = {false};
+        final int[] panelNews = {0};
+        final List<String> menus = new CopyOnWriteArrayList<String>();
+        Client.Events ev = new Client.Events() {
+            public void characters(List<String> names) {
+                charLists.add(names);
+            }
+
+            public void inGame() {
+                inGame[0] = true;
+            }
+
+            public void message(String text) {
+                said.add(text);
+            }
+
+            public void ended(String why) {
+                said.add("ended: " + why);
+            }
+
+            public void panels() {
+                panelNews[0]++;
+            }
+
+            public void menu(Panels.Menu m) {
+                menus.add(m == null ? "closed" : String.join("|", m.options));
+            }
+        };
+        byte[] cookie = new byte[32];
+        cookie[0] = 42;
+        Session s = new Session(new InetSocketAddress(InetAddress.getLoopbackAddress(), f.sk.getLocalPort()), "acct-conne", cookie);
+        Client c = Client.start(s, ev);
+        check(("2 Salem " + Session.PVER + " acct-conne").equals(f.sessUser) && f.sessCookie[0] == 42, "session request: " + f.sessUser);
+
+        System.out.println("G2. the character list, with the second packet arriving first");
+        f.rel(5, wdgmsg(2, "add", "Bob", 10, 11));
+        f.rel(0, resid(5, "gfx/borka/body"), resid(6, "gfx/terobjs/trees/oak"), new Msg(Msg.RMSG_TILES).adduint8(0).addstring("gfx/tiles/grass")
+              .adduint16(1).adduint8(1).addstring("gfx/tiles/water").adduint16(1).adduint8(2).addstring("gfx/tiles/beach").adduint16(1));
+        f.rel(4, wdgmsg(2, "add", "Alice", 10));
+        Thread.sleep(150);
+        check(c.characters().isEmpty(), "nothing shown while the list's start is missing");
+        f.rel(3, newwdg(2, "charlist:1", 0, new Object[] {new Coord(0, 0)}, 3));
+        check(waitFor(() -> c.characters().size() == 2, 2000), "then both, in order: " + c.characters());
+        check(c.characters().equals(Arrays.asList("Alice", "Bob")), "Alice before Bob");
+        check(waitFor(() -> !f.of(Session.MSG_ACK).isEmpty() && new Msg(0, f.of(Session.MSG_ACK).get(f.of(Session.MSG_ACK).size() - 1).blob).uint16() == 5, 2000), "the client acknowledged them");
+        Msg lastAck = f.of(Session.MSG_ACK).get(f.of(Session.MSG_ACK).size() - 1);
+        check(new Msg(0, lastAck.blob).uint16() == 5, "up to message 5");
+        check("gfx/tiles/water".equals(s.world.tileset(1)) && "gfx/terobjs/trees/oak".equals(s.world.resName(6)), "tile types and resource names kept");
+
+        System.out.println("G3. playing a character: the game screen and the map view");
+        c.play("Bob");
+        check(waitFor(() -> f.wdgmsgs().contains("2 play [Bob]"), 2000), "\"play Bob\" sent to the character list: " + f.wdgmsgs());
+        Msg dst = new Msg(Msg.RMSG_DSTWDG).adduint16(2);
+        f.rel(6, dst, newwdg(3, "gameui", 0, new Object[0], "Bob", 777), newwdg(4, "mapview", 3, new Object[] {new Coord(0, 0)},
+                                                                                new Coord(800, 600), new Coord(1100, 1100), 777),
+              wdgmsg(3, "msg", "Welcome to New England."));
+        check(waitFor(() -> inGame[0] && c.inGame(), 2000) && c.player() == 777, "in the game as object 777");
+        check(waitFor(() -> said.contains("Welcome to New England."), 2000), "the game's message shown");
+        check(c.where().equals(new Coord(1100, 1100)), "where: the map view's centre until your object arrives");
+
+        System.out.println("G4. the map grid arrives in two pieces, the second first");
+        check(waitFor(() -> !f.of(Session.MSG_MAPREQ).isEmpty(), 3000), "the client asks for the grid it's in");
+        Coord want = new Coord(1, 1);
+        check(waitFor(() -> f.of(Session.MSG_MAPREQ).stream().anyMatch(m -> new Msg(0, m.blob).coord().equals(want)), 3000),
+              "including grid (1, 1), the one around the map view's centre");
+        /* the grid: plain tiles, a pond, a beach; heights rising to the east */
+        Msg raw = new Msg(0);
+        raw.addint32(1234).addint32(0);
+        byte[] tiles = new byte[100 * 100];
+        for (int y = 0; y < 100; y++)
+            for (int x = 0; x < 100; x++) {
+                double d = Math.hypot(x - 30, y - 40);
+                tiles[x + y * 100] = (byte) (d < 12 ? 1 : d < 15 ? 2 : 0);
+            }
+        raw.addbytes(tiles);
+        for (int y = 0; y < 100; y++)
+            for (int x = 0; x < 100; x++)
+                raw.adduint16(x / 3);
+        raw.adduint8(255);
+        Deflater dfl = new Deflater();
+        dfl.setInput(raw.blob);
+        dfl.finish();
+        byte[] zb = new byte[200000];
+        int zn = dfl.deflate(zb);
+        Msg body = new Msg(0);
+        body.addcoord(want).addstring("").adduint8(255).addbytes(zb, 0, zn);
+        int half = body.blob.length / 2;
+        for (int part = 1; part >= 0; part--) {
+            int o = part == 0 ? 0 : half, l = part == 0 ? half : body.blob.length - half;
+            Msg md = new Msg(Session.MSG_MAPDATA);
+            md.addint32(99).adduint16(o).adduint16(body.blob.length).addbytes(body.blob, o, l);
+            byte[] b = new byte[md.blob.length + 1];
+            b[0] = (byte) md.type;
+            System.arraycopy(md.blob, 0, b, 1, md.blob.length);
+            f.send(b);
+        }
+        check(waitFor(() -> s.world.grid(want) != null, 2000), "grid (1, 1) put back together");
+        World.Grid g = s.world.grid(want);
+        check(g != null && g.id == 1234 && g.tile(30, 40) == 1 && g.tile(30, 54) == 2 && g.height(60, 0) == 20, "its tiles and heights");
+        check("gfx/tiles/water".equals(s.world.tileAt(1100 + 30 * 11 + 5, 1100 + 40 * 11 + 5)), "the pond is water");
+
+        System.out.println("G5. objects: you, a tree, a walking deer, a removed rock");
+        Msg od = new Msg(Session.MSG_OBJDATA);
+        od.adduint8(0).adduint32(777).addint32(1);
+        od.adduint8(Session.OD_MOVE).addcoord(new Coord(1400, 1500)).adduint16(16384);
+        od.adduint8(Session.OD_COMPOSE).adduint16(5);
+        od.adduint8(Session.OD_CMPPOSE).adduint8(2 | 4).adduint8(1).adduint16(5).adduint16(0x8000 | 6).adduint8(2).adduint8(1).adduint8(2)
+            .adduint16(65535).adduint16(5).adduint16(65535).adduint8(10);
+        od.adduint8(Session.OD_BUDDY).addstring("Bob").adduint8(1).adduint8(2);
+        od.adduint8(Session.OD_END);
+        od.adduint8(0).adduint32(900).addint32(1);
+        od.adduint8(Session.OD_MOVE).addcoord(new Coord(1300, 1450)).adduint16(0);
+        od.adduint8(Session.OD_RES).adduint16(0x8000 | 6).adduint8(3).adduint8(1).adduint8(2).adduint8(3);
+        od.adduint8(Session.OD_OVERLAY).addint32(3).adduint16(0x8000 | 5).adduint8(1).adduint8(9);
+        od.adduint8(Session.OD_END);
+        od.adduint8(0).adduint32(901).addint32(1);
+        od.adduint8(Session.OD_MOVE).addcoord(new Coord(1500, 1400)).adduint16(0);
+        od.adduint8(Session.OD_RES).adduint16(7);
+        od.adduint8(Session.OD_LINBEG).addcoord(new Coord(1500, 1400)).addcoord(new Coord(1700, 1400)).addint32(40);
+        od.adduint8(Session.OD_LINSTEP).addint32(20);
+        od.adduint8(Session.OD_SPEECH).adduint16(0).addstring("Grr");
+        od.adduint8(Session.OD_END);
+        od.adduint8(0).adduint32(902).addint32(1);
+        od.adduint8(Session.OD_RES).adduint16(8);
+        od.adduint8(Session.OD_REM);
+        od.adduint8(Session.OD_END);
+        f.rel(10, resid(7, "gfx/kritter/deer/deer"), resid(8, "gfx/terobjs/rock"));
+        byte[] ob = new byte[od.blob.length + 1];
+        ob[0] = (byte) od.type;
+        System.arraycopy(od.blob, 0, ob, 1, od.blob.length);
+        f.send(ob);
+        check(waitFor(() -> s.world.gob(901) != null, 2000), "objects arrived");
+        World.Gob me = s.world.gob(777), tree = s.world.gob(900), deer = s.world.gob(901);
+        check(me != null && me.rc.equals(new Coord(1400, 1500)) && me.composite && me.resId == 5 && "Bob".equals(me.buddy), "you: place, looks, name");
+        check(Math.abs(me.angle - Math.PI / 2) < 1e-6, "your facing");
+        check(tree != null && tree.resId == 6 && tree.rc.equals(new Coord(1300, 1450)), "the tree (its data and overlay skipped right)");
+        check(deer != null && deer.moving() && "Grr".equals(deer.speech), "the deer walking and talking");
+        double[] dp = deer.pos(System.currentTimeMillis());
+        check(dp[0] >= 1600 && dp[0] <= 1700 && dp[1] == 1400, "the deer half-way along its walk: " + (int) dp[0]);
+        check(s.world.gob(902) == null, "the rock removed");
+        check(c.where().equals(new Coord(1400, 1500)), "where: your object now");
+        check(waitFor(() -> !f.of(Session.MSG_OBJACK).isEmpty(), 2000), "objects acknowledged");
+        Msg oa = new Msg(0, f.of(Session.MSG_OBJACK).get(0).blob);
+        check(oa.blob.length % 8 == 0 && oa.blob.length >= 8, "object acknowledgements: id and frame pairs");
+
+        System.out.println("G6. walking: a click on the map view");
+        c.walk(new Coord(1450, 1520));
+        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1450, 1520), 1, 0")), 2000),
+              "\"click\" with the place sent to the map view: " + f.wdgmsgs());
+
+        System.out.println("G7. the map, drawn as the phone draws it");
+        MapPainter mp = new MapPainter();
+        mp.w = 720;
+        mp.h = 1280;
+        mp.scale = 1.6;
+        mp.cx = 1400;
+        mp.cy = 1500;
+        BufferedImage img = new BufferedImage(mp.w, mp.h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = img.createGraphics();
+        mp.paint(new J2D(g2), s.world, 777, 900, System.currentTimeMillis());
+        g2.dispose();
+        ImageIO.write(img, "PNG", new File(dir, "map.png"));
+        check(new File(dir, "map.png").length() > 1000, "drawn");
+        World.Gob picked = mp.pick(s.world, mp.sx(1300), mp.sy(1450), 30, System.currentTimeMillis());
+        check(picked != null && picked.id == 900, "a tap on the tree picks the tree");
+        Coord back = mp.toWorld(mp.sx(1234), mp.sy(1567));
+        check(Math.abs(back.x - 1234) <= 1 && Math.abs(back.y - 1567) <= 1, "screen and map positions agree");
+
+        things(f, s, c, panelNews, menus);
+        texturedMap(dir, s);
+
+        System.out.println("G8. logging out");
+        f.rel(33, wdgmsg(3, "err", "You are too tired."));
+        check(waitFor(() -> said.contains("You are too tired."), 2000), "an error message shown");
+        c.logout();
+        check(waitFor(() -> !f.of(Session.MSG_CLOSE).isEmpty(), 3000), "the server is told");
+        f.sk.close();
+    }
+
+    /* ---------------------------------------------------------------- resources */
+
+    static byte[] png(int w, int h, int argb, boolean speckle) throws Exception {
+        BufferedImage i = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        java.util.Random r = new java.util.Random(argb);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                i.setRGB(x, y, speckle && r.nextInt(5) == 0 ? (argb & 0xff000000) | ((argb & 0xfefefe) >> 1) : argb);
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ImageIO.write(i, "PNG", o);
+        return o.toByteArray();
+    }
+
+    /** A resource file: version 3, then name/data layer pairs. */
+    static byte[] res(Object... layers) throws Exception {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        o.write(Res.SIG);
+        o.write(3);
+        o.write(0);
+        for (int i = 0; i < layers.length; i += 2) {
+            o.write(((String) layers[i]).getBytes("US-ASCII"));
+            o.write(0);
+            byte[] d = (byte[]) layers[i + 1];
+            o.write(d.length & 0xff);
+            o.write((d.length >> 8) & 0xff);
+            o.write((d.length >> 16) & 0xff);
+            o.write((d.length >> 24) & 0xff);
+            o.write(d);
+        }
+        return o.toByteArray();
+    }
+
+    static byte[] tileLayer(char t, int id, int weight, byte[] png) {
+        byte[] b = new byte[4 + png.length];
+        b[0] = (byte) t;
+        b[1] = (byte) id;
+        b[2] = (byte) weight;
+        b[3] = (byte) (weight >> 8);
+        System.arraycopy(png, 0, b, 4, png.length);
+        return b;
+    }
+
+    static byte[] imageLayer(int ox, int oy, byte[] png) {
+        byte[] b = new byte[11 + png.length];
+        b[5] = (byte) 0xff;
+        b[6] = (byte) 0xff;
+        b[7] = (byte) ox;
+        b[9] = (byte) oy;
+        System.arraycopy(png, 0, b, 11, png.length);
+        return b;
+    }
+
+    /** The resource server: names to files; counts the requests. */
+    static final java.util.Map<String, byte[]> served = new java.util.concurrent.ConcurrentHashMap<String, byte[]>();
+    static final java.util.List<String> asked = new CopyOnWriteArrayList<String>();
+    static String resBase;
+
+    static void resources(File dir) throws Exception {
+        System.out.println("R1. reading resource files");
+        byte[] g1 = png(32, 32, 0xff3a7a2a, true), g2 = png(32, 32, 0xff4a8a3a, true), e1 = png(32, 32, 0x80202020, false);
+        byte[] grass = res("tile", tileLayer('g', 0, 10, g1), "tile", tileLayer('g', 0, 1, g2), "tile", tileLayer('b', 1, 1, e1),
+                           "tile", tileLayer('c', 4, 1, e1), "image", imageLayer(0, 0, g1), "neg", new byte[] {1, 2, 3});
+        Res r = Res.parse("gfx/tiles/grass", grass);
+        check(r.version == 3 && r.layers.equals(Arrays.asList("tile", "tile", "tile", "tile", "image", "neg")), "layers: " + r.layers);
+        check(r.ground.size() == 2 && r.edges[0].size() == 1 && r.corners[3].size() == 1 && r.edge(2, 5) == null, "ground variants and blends by mask");
+        check(r.ground.get(0).w == 32 && r.ground.get(0).h == 32 && r.ground.get(0).weight == 10, "picture size and weight from the PNG");
+        int heavy = 0;
+        for (int i = 0; i < 1100; i++)
+            if (r.ground(Res.hash(i, i * 7, 0)) == r.ground.get(0))
+                heavy++;
+        check(heavy > 900 && heavy < 1050, "variants picked by weight (10 to 1): " + heavy + " of 1100");
+        check(r.ground(Res.hash(5, 9, 0)) == r.ground(Res.hash(5, 9, 0)), "the same tile always gets the same variant");
+        byte[] axe = res("image", imageLayer(0, 0, png(40, 40, 0xff888888, false)), "tooltip", "Axe".getBytes("UTF-8"));
+        Res ra = Res.parse("gfx/invobjs/axe", axe);
+        check(ra.image() != null && ra.image().w == 40 && "Axe".equals(ra.tooltip), "an item: its picture and name");
+        boolean bad = false;
+        try {
+            Res.parse("x", "Not a resource at all".getBytes("US-ASCII"));
+        } catch (java.io.IOException e) {
+            bad = true;
+        }
+        check(bad, "a file that isn't a resource is refused");
+        byte[] cut = Arrays.copyOf(grass, grass.length - 10);
+        bad = false;
+        try {
+            Res.parse("x", cut);
+        } catch (java.io.IOException e) {
+            bad = true;
+        }
+        check(bad, "a cut-off file is refused");
+
+        /* the real game's files, if given (-Dsalempocket.realres=folder holding gfx/...) */
+        String real = realres();
+        if (real != null && new File(real, "gfx/tiles/grass.res").isFile()) {
+            Res rg = Res.parse("gfx/tiles/grass", java.nio.file.Files.readAllBytes(new File(real, "gfx/tiles/grass.res").toPath()));
+            int edges = 0, corners = 0;
+            for (int i = 0; i < 15; i++) {
+                edges += rg.edges[i].isEmpty() ? 0 : 1;
+                corners += rg.corners[i].isEmpty() ? 0 : 1;
+            }
+            check(!rg.ground.isEmpty() && edges == 15 && corners == 15, "the game's grass: " + rg.ground.size() + " ground textures, blends for all 15 edge and corner masks");
+            Res rx = Res.parse("gfx/invobjs/axe", java.nio.file.Files.readAllBytes(new File(real, "gfx/invobjs/axe.res").toPath()));
+            check(rx.image() != null && rx.image().w == 40 && "Axe".equals(rx.tooltip), "the game's axe: a 40 x 40 picture named " + rx.tooltip);
+            int n = 0, ok = 0;
+            for (File f : new File(real, "gfx/invobjs").listFiles()) {
+                if (!f.getName().endsWith(".res"))
+                    continue;
+                n++;
+                Res x = Res.parse(f.getName(), java.nio.file.Files.readAllBytes(f.toPath()));
+                if (x.image() != null)
+                    ok++;
+            }
+            check(n > 100 && ok >= n - 1, "every item resource of the game reads; all but a menu entry have a picture: " + ok + " of " + n);
+        } else {
+            System.out.println("  (no -Dsalempocket.realres: the game's own files not checked)");
+        }
+
+        System.out.println("R2. fetching resources over HTTP, keeping them on disk");
+        com.sun.net.httpserver.HttpServer hs = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        hs.createContext("/res/", x -> {
+            String n = x.getRequestURI().getPath().substring(5);
+            asked.add(n + " " + x.getRequestHeaders().getFirst("User-Agent"));
+            byte[] b = n.endsWith(".res") ? served.get(n.substring(0, n.length() - 4)) : null;
+            if (b == null) {
+                x.sendResponseHeaders(404, -1);
+            } else {
+                x.sendResponseHeaders(200, b.length);
+                x.getResponseBody().write(b);
+            }
+            x.close();
+        });
+        hs.start();
+        resBase = "http://127.0.0.1:" + hs.getAddress().getPort() + "/res/";
+        served.put("gfx/tiles/grass", grass);
+        served.put("gfx/invobjs/axe", axe);
+        File cache = new File(dir, "rescache");
+        if (cache.isDirectory())
+            for (File x : cache.listFiles())
+                x.delete();
+        ResLoader l = new ResLoader(resBase, cache);
+        int g0 = l.generation;
+        check(l.get("gfx/tiles/grass", 3) == null, "the first ask answers at once (nothing yet)");
+        l.get("gfx/invobjs/axe");
+        l.get("gfx/nothing/here");
+        check(l.idle(5000), "the fetches finish");
+        check(l.get("gfx/tiles/grass", 3) != null && l.get("gfx/invobjs/axe") != null && l.generation >= g0 + 3, "then they're here, and the generation went up");
+        check(l.get("gfx/nothing/here") == null && "not on the server".equals(l.failure("gfx/nothing/here")), "a missing one is remembered as missing");
+        int before = asked.size();
+        l.get("gfx/nothing/here");
+        Thread.sleep(100);
+        check(asked.size() == before, "and not asked for again");
+        check(asked.contains("gfx/tiles/grass.res Haven/1.0"), "asked for as the desktop client asks: " + asked);
+        check(cache.list().length == 2, "two copies on disk: " + Arrays.toString(cache.list()));
+        l.close();
+        ResLoader l2 = new ResLoader(resBase, cache);
+        before = asked.size();
+        l2.get("gfx/tiles/grass", 3);
+        l2.idle(5000);
+        check(l2.get("gfx/tiles/grass", 3) != null && asked.size() == before && l2.fromDisk == 1, "a second start reads the copy on disk, not the server");
+        l2.get("gfx/tiles/grass", 4);
+        l2.close();
+        ResLoader l3 = new ResLoader(resBase, cache);
+        l3.get("gfx/tiles/grass", 4);
+        l3.idle(5000);
+        check(asked.size() == before + 1, "a newer version is fetched again");
+        l3.close();
+        check(ResLoader.encode("gfx/a b+c").equals("gfx/a%20b%2Bc"), "odd characters in names are escaped");
+    }
+
+    /* ---------------------------------------------------------------- your things */
+
+    static Msg dst(int id) {
+        return new Msg(Msg.RMSG_DSTWDG).adduint16(id);
+    }
+
+    static void things(Fake f, Session s, Client c, int[] panelNews, List<String> menus) throws Exception {
+        System.out.println("G9. your inventory, a chest, a stockpile, your equipment, the held item, the right-click menu");
+        int news = panelNews[0];
+        f.rel(12, resid(20, "gfx/invobjs/axe"), resid(21, "gfx/invobjs/carrot"),
+              newwdg(10, "inv", 3, new Object[] {"inv"}, new Coord(4, 4)),
+              newwdg(11, "item", 10, new Object[] {new Coord(0, 0)}, 20),
+              newwdg(12, "item", 10, new Object[] {new Coord(1, 0)}, 21),
+              wdgmsg(12, "num", 5),
+              wdgmsg(12, "tt", new Object[] {30, "Carrot"}, new Object[] {31, "Quality 10"}));
+        /* seq 12-18 */
+        f.rel(19, newwdg(13, "wnd", 3, new Object[] {new Coord(100, 100)}, new Coord(200, 200), "Chest"),
+              newwdg(14, "inv", 13, new Object[] {new Coord(0, 0)}, new Coord(2, 2)),
+              newwdg(15, "item", 14, new Object[] {new Coord(1, 1)}, 20),
+              newwdg(16, "isbox", 13, new Object[] {new Coord(0, 50)}, "gfx/invobjs/carrot", 3, 7, 20),
+              newwdg(17, "epry", 3, new Object[] {"equ"}, 777),
+              newwdg(18, "item", 17, new Object[] {6, 7}, 20),
+              newwdg(19, "item", 3, new Object[] {"hand", new Coord(15, 15)}, 21));
+        /* seq 19-25 */
+        check(waitFor(() -> c.panels().hand != null, 2000), "it all arrived");
+        Panels.View v = c.panels();
+        check(panelNews[0] > news, "the screen was told");
+        check(v.inventory != null && v.inventory.size.equals(new Coord(4, 4)) && v.inventory.items.size() == 2, "your inventory: 4 x 4, two items");
+        Panels.Item carrot = v.inventory.at(new Coord(1, 0));
+        check(carrot != null && carrot.num == 5 && "Carrot".equals(carrot.name) && carrot.info.equals(Arrays.asList("Quality 10"))
+              && "gfx/invobjs/carrot".equals(s.world.resName(carrot.resId)), "five carrots, with their name and quality");
+        check(v.windows.size() == 1 && "Chest".equals(v.windows.get(0).caption) && v.windows.get(0).invs.get(0).items.size() == 1
+              && v.windows.get(0).bins.size() == 1, "the chest: its inventory and stockpile");
+        Panels.Bin bin = v.windows.get(0).bins.get(0);
+        check(bin.rem == 3 && bin.av == 7 && bin.bi == 20, "the stockpile's counts");
+        check(v.hasEquipment && v.equipment.get(6) != null && v.equipment.get(7) != null && v.equipment.get(6).id == 18, "the axe in both hands");
+        check(v.hand != null && v.hand.id == 19, "a carrot on your cursor");
+        check(Panels.slotName(6).equals("Left hand") && Panels.slotName(15).equals("Feet"), "slot names");
+
+        f.rel(26, newwdg(20, "sm", 3, new Object[] {new Coord(-1, -1)}, "Chop", "Inspect"));
+        check(waitFor(() -> menus.contains("Chop|Inspect"), 2000) && c.menu() != null, "the right-click menu opened with its options");
+
+        Panels.Item axe = v.inventory.at(new Coord(0, 0));
+        c.choose(c.menu(), 0);
+        c.take(axe);
+        c.transfer(axe);
+        c.itemMenu(carrot);
+        c.useHeldOn(carrot);
+        c.place(v.inventory.id, null);
+        c.equip(-1);
+        c.dropHeld();
+        c.useHeldOn(s.world.gob(900));
+        c.binTake(bin);
+        c.binMove(bin, -1, 2);
+        c.close(v.windows.get(0));
+        String[] want = {"20 cl [0, 0]", "11 take [(0, 0)]", "11 transfer [(0, 0)]", "12 iact [(0, 0)]", "12 itemact [0]", "10 drop [(2, 0)]",
+            "17 drop [-1]", "4 drop [(0, 0), (1400, 1500), 0]", "4 itemact [(0, 0), (1300, 1450), 0, 900, (1300, 1450), -1]", "16 click []",
+            "16 xfer2 [-1, 1]", "13 close []"};
+        for (String w : want)
+            check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
+        check(c.menu() == null, "choosing closed the menu at once");
+
+        f.rel(27, wdgmsg(16, "chnum", 2, 8, 20), dst(19), dst(13), newwdg(21, "sm", 3, new Object[] {new Coord(-1, -1)}, "Eat"), wdgmsg(21, "cancel"));
+        /* seq 27-31 */
+        check(waitFor(() -> c.panels().hand == null && c.panels().windows.isEmpty(), 2000), "the carrot left your cursor; the chest closed");
+        check(waitFor(() -> menus.contains("Eat") && "closed".equals(menus.get(menus.size() - 1)), 2000), "a menu the server cancels closes: " + menus);
+        f.rel(32, dst(11));
+        check(waitFor(() -> c.panels().inventory.items.size() == 1, 2000), "an item that goes away leaves the inventory");
+        /* an item lying on the ground */
+        Msg od = new Msg(Session.MSG_OBJDATA);
+        od.adduint8(0).adduint32(903).addint32(1);
+        od.adduint8(Session.OD_MOVE).addcoord(new Coord(1450, 1480)).adduint16(0);
+        od.adduint8(Session.OD_RES).adduint16(21);
+        od.adduint8(Session.OD_END);
+        byte[] ob = new byte[od.blob.length + 1];
+        ob[0] = (byte) od.type;
+        System.arraycopy(od.blob, 0, ob, 1, od.blob.length);
+        f.send(ob);
+        check(waitFor(() -> s.world.gob(903) != null, 2000), "a carrot on the ground");
+    }
+
+    /* ---------------------------------------------------------------- the textured map */
+
+    static void texturedMap(File dir, Session s) throws Exception {
+        System.out.println("G10. the map in the game's own textures");
+        String real = realres();
+        boolean haveReal = real != null && new File(real, "gfx/tiles/grass.res").isFile();
+        for (String n : new String[] {"gfx/tiles/grass", "gfx/tiles/water", "gfx/tiles/beach", "gfx/invobjs/carrot"}) {
+            if (haveReal && new File(real, n + ".res").isFile())
+                served.put(n, java.nio.file.Files.readAllBytes(new File(real, n + ".res").toPath()));
+            else if (n.contains("invobjs"))
+                served.put(n, res("image", imageLayer(0, 0, png(40, 40, 0xffe07020, false))));
+            else
+                served.put(n, res("tile", tileLayer('g', 0, 1, png(32, 32, n.contains("water") ? 0xff2060a0 : n.contains("beach") ? 0xffd0c080 : 0xff408030, true)),
+                                  "tile", tileLayer('b', 1, 1, png(32, 32, 0x60000000, false))));
+        }
+        ResLoader l = new ResLoader(resBase, null);
+        MapPainter mp = new MapPainter();
+        mp.looks = l;
+        mp.w = 720;
+        mp.h = 1280;
+        mp.scale = 3.0;
+        mp.cx = 1420;
+        mp.cy = 1560;
+        mp.chunkBudget = 100;
+        BufferedImage img = new BufferedImage(mp.w, mp.h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = img.createGraphics();
+        mp.paint(new J2D(g2), s.world, 777, -1, System.currentTimeMillis());
+        int made = mp.chunksMade;
+        check(made > 0, "kept pictures made the first time: " + made);
+        check(l.idle(5000), "the textures arrived");
+        J2D.images = 0;
+        mp.paint(new J2D(g2), s.world, 777, -1, System.currentTimeMillis());
+        check(mp.chunksMade > made && J2D.images > 0, "the pictures were made again with textures, and an item's picture drawn: " + J2D.images);
+        made = mp.chunksMade;
+        mp.paint(new J2D(g2), s.world, 777, -1, System.currentTimeMillis());
+        check(mp.chunksMade == made, "then kept: nothing made again while nothing changes");
+        mp.chunkBudget = 1;
+        mp.scale = 1.0;
+        int before = mp.chunksMade;
+        mp.paint(new J2D(g2), s.world, 777, -1, System.currentTimeMillis());
+        check(mp.chunksMade == before + 1, "zooming out: one picture made per frame, the rest shown from the old ones");
+        mp.scale = 3.0;
+        mp.chunkBudget = 100;
+        mp.paint(new J2D(g2), s.world, 777, -1, System.currentTimeMillis());
+        g2.dispose();
+        ImageIO.write(img, "PNG", new File(dir, "map-textured.png"));
+        check(new File(dir, "map-textured.png").length() > 5000, "drawn" + (haveReal ? " with the game's own textures" : ""));
+        l.close();
+    }
+
+    /** Draws MapPainter's calls with Java 2D, for the pictures. */
+    static final class J2D implements MapPainter.Gfx {
+        final Graphics2D g;
+
+        J2D(Graphics2D g) {
+            this.g = g;
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        }
+
+        static Color c(int argb) {
+            return new Color(argb, true);
+        }
+
+        public void rect(float x, float y, float w, float h, int color) {
+            g.setColor(c(color));
+            g.fill(new java.awt.geom.Rectangle2D.Float(x, y, w, h));
+        }
+
+        public void circle(float cx, float cy, float r, int color) {
+            g.setColor(c(color));
+            g.fill(new Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+        }
+
+        public void ring(float cx, float cy, float r, float width, int color) {
+            g.setColor(c(color));
+            g.setStroke(new BasicStroke(width));
+            g.draw(new Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+        }
+
+        public void line(float x1, float y1, float x2, float y2, float width, int color) {
+            g.setColor(c(color));
+            g.setStroke(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Line2D.Float(x1, y1, x2, y2));
+        }
+
+        public void text(String s, float x, float y, float size, int color, boolean bold) {
+            g.setFont(new Font("SansSerif", bold ? Font.BOLD : Font.PLAIN, Math.round(size)));
+            g.setColor(c(color));
+            g.drawString(s, x, y);
+        }
+
+        public float textWidth(String s, float size) {
+            return g.getFontMetrics(new Font("SansSerif", Font.PLAIN, Math.round(size))).stringWidth(s);
+        }
+
+        static final java.util.Map<Res.Pic, BufferedImage> decoded = new java.util.IdentityHashMap<Res.Pic, BufferedImage>();
+        static final java.util.Map<Object, BufferedImage> kept = new java.util.HashMap<Object, BufferedImage>();
+        static int images;
+
+        public boolean image(Res.Pic p, float x, float y, float w, float h) {
+            BufferedImage i = decoded.get(p);
+            if (i == null) {
+                try {
+                    i = ImageIO.read(new java.io.ByteArrayInputStream(p.png));
+                } catch (Exception e) {
+                    return false;
+                }
+                decoded.put(p, i);
+            }
+            images++;
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(i, Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y), null);
+            return true;
+        }
+
+        public boolean picture(Object key, float x, float y, float w, float h) {
+            BufferedImage i = kept.get(key);
+            if (i == null)
+                return false;
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(i, Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y), null);
+            return true;
+        }
+
+        public MapPainter.Gfx record(Object key, int w, int h) {
+            BufferedImage i = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            kept.put(key, i);
+            return new J2D(i.createGraphics());
+        }
+
+        public void done(MapPainter.Gfx rec) {
+            ((J2D) rec).g.dispose();
+        }
+    }
+}

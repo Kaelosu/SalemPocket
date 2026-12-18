@@ -1,0 +1,25 @@
+// The game's network protocol, map and objects: plain Java 8, no Android or desktop graphics (tested on a PC too).
+plugins {
+    id 'java-library'
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+// The core's test against fake login and game servers (no real server, no account needed):
+//   gradlew :core:coreTest      (pictures of the map land in core/build/coretest)
+compileTestJava {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+tasks.register('coreTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'salempocket.core.CoreTest'
+    args layout.buildDirectory.dir('coretest').get().asFile.path
+    systemProperty 'java.awt.headless', 'true'
+    /* gradlew :core:coreTest -Dsalempocket.realres=FOLDER also checks the game's own resource files */
+    def real = System.getProperty('salempocket.realres')
+    if (real != null)
+        systemProperty 'salempocket.realres', real
+}
