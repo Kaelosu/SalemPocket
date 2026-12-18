@@ -642,6 +642,10 @@ public final class Client implements Session.Listener {
 
     /* ---------------------------------------------------------------- the server's widgets */
 
+    private static String clip(String s) {
+        return s.length() > 200 ? s.substring(0, 200) + "\u2026" : s;
+    }
+
     private static String base(String type) {
         int i = type.indexOf(':');
         return i < 0 ? type : type.substring(0, i);
@@ -668,10 +672,11 @@ public final class Client implements Session.Listener {
             trace("widget " + id + " " + type + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)
                   + " couldn't be read", e);
         }
-        if (widgets.size() < 80 || t.equals("gameui") || t.equals("mapview") || t.equals("charlist") || t.equals("wnd") || t.equals("inv")
-            || t.equals("btn") || t.equals("lbl") || (!t.equals("item") && !t.equals("sm") && widgets.size() < 400))
+        /* every widget but the many items and menus: what the game puts up (an NPC's window) shows in the log */
+        if (!t.equals("item") && !t.equals("sm"))
             trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") || t.equals("wnd") || t.equals("btn") || t.equals("lbl") || t.equals("inv")
-                    ? " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs) : ""));
+                    || t.equals("npc") || t.contains("/") || !Panels.KNOWN.contains(t)
+                    ? " " + clip(java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)) : ""));
         if (chatWidget(id, t, cargs))
             return;
         if (formWidget(id, t, cargs))

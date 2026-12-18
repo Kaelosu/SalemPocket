@@ -61,6 +61,13 @@ final class Ui {
     }
 
     /** The app's log (what happened, and any problems), with a button to copy it to send. */
+    private static void copy(android.app.Activity a, String text) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) a.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        if (cm != null)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Salem Pocket log", text));
+        android.widget.Toast.makeText(a, "Log copied", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     static void showLog(android.app.Activity a) {
         java.util.List<String> lines = new java.util.ArrayList<String>(salempocket.core.Client.traceLog());
         salempocket.core.ResLoader l = App.get().looks;
@@ -73,11 +80,10 @@ final class Ui {
         android.widget.ScrollView sv = new android.widget.ScrollView(a);
         sv.addView(t);
         sv.post(() -> sv.fullScroll(android.view.View.FOCUS_DOWN));
-        new android.app.AlertDialog.Builder(a).setTitle("Log").setView(sv).setPositiveButton("Copy", (d, w) -> {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) a.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-            if (cm != null)
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("Salem Pocket log", all));
-            android.widget.Toast.makeText(a, "Log copied", android.widget.Toast.LENGTH_SHORT).show();
-        }).setNegativeButton("Close", null).show();
+        /* long pastes get cut off: "Copy recent" takes just the last 60 lines (what just happened) */
+        int from = Math.max(0, lines.size() - 60);
+        final String recent = String.join("\n", lines.subList(from, lines.size()));
+        new android.app.AlertDialog.Builder(a).setTitle("Log").setView(sv).setPositiveButton("Copy recent", (d, w) -> copy(a, recent))
+            .setNeutralButton("Copy all", (d, w) -> copy(a, all)).setNegativeButton("Close", null).show();
     }
 }
