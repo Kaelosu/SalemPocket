@@ -54,7 +54,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private final List<View> controls = new java.util.ArrayList<View>();
     private HumoursView humours;
     private StatusIcons statusIcons;
-    private TextView feastCard;
+    private FeastView feastCard;
+    private String lastCursor;
     private int lastBuffs = -1;
 
     /** The icons beside the humours and the feast card, from the game's latest. */
@@ -65,24 +66,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         Client.Feast fe = c.feast();
         statusIcons.set(c, fe, c.world.buffs());
         if (fe.feasting) {
-            StringBuilder b = new StringBuilder("Feasting");
-            if (fe.points >= 0)
-                b.append(" \u00b7 ").append(fe.points).append(" gobble points");
-            if (fe.levels != null) {
-                float[][] hv = c.humours();
-                for (int i = 0; i < 4; i++) {
-                    b.append('\n').append(HumoursView.NAMES[i]).append(": ").append(HumoursView.num(fe.levels[i] / 1000f));
-                    if (fe.levelUp == i && System.currentTimeMillis() - fe.levelUpAt < 4000)
-                        b.append("  \u2b06 level up!");
-                }
-            }
-            for (int i = 0; i < fe.typeIds.size(); i++) {
-                int rid = fe.typeIds.get(i)[0];
-                salempocket.core.Res r = Icons.res(c, rid);
-                String n = r != null && r.tooltip != null ? r.tooltip : Icons.pretty(c.world.resName(rid));
-                b.append(i == 0 ? "\n" : "").append('\n').append(n).append(": ").append(Math.round(fe.typeMods.get(i) * 100)).append('%');
-            }
-            feastCard.setText(b.toString());
+            feastCard.set(c, fe);
             feastCard.setVisibility(View.VISIBLE);
         } else {
             feastCard.setVisibility(View.GONE);
@@ -271,8 +255,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             @Override
             public void fork() {
                 Client c = App.get().client;
-                if (c != null)
+                if (c != null) {
                     c.gobble();
+                    /* the food is in your bag: open it to tap the food */
+                    openPanel();
+                    add("Tap the food to feast on.");
+                }
             }
 
             @Override
@@ -286,12 +274,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         leftCol.addView(statusIcons, 0, sip);
 
         /* feasting: the gluttony levels, gobble points and the food types' worth, while it lasts */
-        feastCard = Ui.label(this, "", 12, Ui.TEXT, false);
-        feastCard.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 235), 0xffe6c229, 12));
-        feastCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        feastCard = new FeastView(this);
         feastCard.setVisibility(View.GONE);
-        FrameLayout.LayoutParams fcp = new FrameLayout.LayoutParams(Ui.dp(this, 200), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
-        fcp.setMargins(0, Ui.dp(this, 184), Ui.dp(this, 10), 0);
+        FrameLayout.LayoutParams fcp = new FrameLayout.LayoutParams(Ui.dp(this, 230), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+        fcp.setMargins(0, Ui.dp(this, 300), Ui.dp(this, 10), 0);
         root.addView(feastCard, fcp);
 
         /* the game's hint (the tutorial's "Speak to the man or woman..."): tap to put it away */
@@ -1231,6 +1217,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         humours.values = c.humours();
         refreshIcons();
+        String curNow = c.cursor();
+        if (!java.util.Objects.equals(curNow, lastCursor)) {
+            lastCursor = curNow;
+            if (things.getVisibility() == View.VISIBLE)
+                things.show(c, c.panels()); /* what tapping an item does changed */
+        }
         Client.Placing pl = c.placing();
         if (pl != null) {
             salempocket.core.Res pres = Icons.res(c, pl.resId);
@@ -1282,7 +1274,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         /* an action waiting for a target */
         String cur = c.cursor();
         if (cur != null) {
-            armed.setText("Tap where to " + cursorName(cur) + "  \u00b7  tap here to stop");
+            armed.setText("Tap what to " + cursorName(cur) + " (a thing, or an item in your bag)  \u00b7  tap here to stop");
             armed.setVisibility(View.VISIBLE);
         } else {
             armed.setVisibility(View.GONE);

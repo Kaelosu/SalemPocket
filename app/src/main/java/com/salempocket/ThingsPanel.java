@@ -565,6 +565,12 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         actions.removeAllViews();
         final Panels.Item it = find(selected);
         boolean holding = view.hand != null;
+        if (it == null && !holding && client.cursor() != null) {
+            selName.setText("Tap the item to " + GameActivity.cursorName(client.cursor()) + " (the gluttony fork: the food to feast on).");
+            selName.setTextColor(Ui.ACCENT);
+            selName.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            return;
+        }
         if (it == null) {
             selName.setText(holding ? "Holding " + Icons.name(client, view.hand) + ": tap a square or slot to put it there."
                                     : "Tap an item to see what you can do with it. Double-tap moves it across; hold it to pick it up.");
@@ -658,6 +664,9 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             Coord real = ItemGrid.sort == 0 ? square : item != null ? item.slot : inv.free();
             if (real != null)
                 client.place(inv.id, real);
+        } else if (item != null && client.cursor() != null) {
+            /* an action waiting for its target (the gluttony fork, a tool's use): the item is it */
+            client.take(item);
         } else if (item != null)
             select(item);
         else if (selected >= 0) {

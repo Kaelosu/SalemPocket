@@ -34,7 +34,7 @@ final class StatusIcons extends View {
         int number = -1, meter = -1;
         /** Countdown left (0-1), or -1. */
         float left = -1;
-        boolean fork, craving;
+        boolean fork, craving, dim;
     }
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), t = new Paint(Paint.ANTI_ALIAS_FLAG), pic = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -53,11 +53,13 @@ final class StatusIcons extends View {
     /** What to show now. */
     void set(Client c, Client.Feast feast, List<World.Buff> buffs) {
         chips.clear();
-        if (feast != null && feast.available && !feast.feasting) {
+        if (feast != null && !feast.feasting) {
+            /* the fork: always here (bright when the game offers a feast), as the way into gluttony */
             Chip k = new Chip();
             k.fork = true;
+            k.dim = !feast.available;
             k.symbol = "\uD83C\uDF74";
-            k.tip = "Feast: tap the fork to start eating for gluttony";
+            k.tip = "Gluttony: tap the fork, then tap food (in your bag) to feast on it";
             chips.add(k);
         }
         if (feast != null && feast.craving >= 0) {
@@ -120,7 +122,7 @@ final class StatusIcons extends View {
             Chip k = chips.get(i);
             float x = (i % per) * (s + gap), y = (i / per) * (s + gap);
             r.set(x, y, x + s, y + s);
-            p.setColor(k.fork ? Ui.ACCENT : Ui.alpha(Ui.PANEL, 225));
+            p.setColor(k.fork && !k.dim ? Ui.ACCENT : Ui.alpha(Ui.PANEL, 225));
             c.drawRoundRect(r, 6 * dp, 6 * dp, p);
             if (k.craving) {
                 p.setStyle(Paint.Style.STROKE);
@@ -135,7 +137,7 @@ final class StatusIcons extends View {
             } else if (k.symbol != null) {
                 t.setTextAlign(Paint.Align.CENTER);
                 t.setTextSize(15 * dp);
-                t.setColor(k.fork ? Ui.ON_ACCENT : Ui.TEXT);
+                t.setColor(k.fork && !k.dim ? Ui.ON_ACCENT : Ui.TEXT);
                 c.drawText(k.symbol, x + s / 2, y + s / 2 + 5.5f * dp, t);
             }
             if (k.meter >= 0) {
