@@ -29,6 +29,34 @@ public final class Pose {
         build();
     }
 
+    /** Whether it has played to its end (a once-only animation). */
+    public static boolean done(Playing p) {
+        return p.done;
+    }
+
+    /** A copy of the local pose (places and turns), to blend from. */
+    public float[][][] snapshot() {
+        float[][] p = new float[nb][], r = new float[nb][];
+        for (int i = 0; i < nb; i++) {
+            p[i] = lpos[i].clone();
+            r[i] = lrot[i].clone();
+        }
+        return new float[][][] {p, r};
+    }
+
+    /** Blends the local pose toward an earlier one: `f` of the way (1 all of it), as the desktop eases between poses. */
+    public void blend(float[][][] old, float f) {
+        if (old == null || f <= 0)
+            return;
+        float[] q = new float[4];
+        for (int i = 0; i < nb && i < old[0].length; i++) {
+            for (int k = 0; k < 3; k++)
+                lpos[i][k] = lpos[i][k] * (1 - f) + old[0][i][k] * f;
+            slerp(q, lrot[i], old[1][i], f);
+            System.arraycopy(q, 0, lrot[i], 0, 4);
+        }
+    }
+
     /** Back to the resting pose (locally; call {@link #build} after changes). */
     public void reset() {
         for (Model.Bone b : skel.skel) {
@@ -194,6 +222,8 @@ public final class Pose {
         public final Model.Anim anim;
         public float time;
         boolean back, done;
+        /** Plays in this mode instead of the animation's own (0 once), or -1. */
+        public int mode = -1;
 
         public Playing(Model.Anim anim) {
             this.anim = anim;
@@ -205,7 +235,7 @@ public final class Pose {
                 dt *= speed / anim.nspeed;
             float nt = time + (back ? -dt : dt);
             float len = anim.len;
-            switch (anim.mode) {
+            switch (mode >= 0 ? mode : anim.mode) {
                 case 1: /* loop */
                     nt = len > 0 ? nt % len : 0;
                     if (nt < 0)

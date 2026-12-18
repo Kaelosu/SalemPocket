@@ -112,4 +112,13 @@ public class App extends Application implements Client.Events {
                 s.itemOptions(item, options);
         });
     }
+
+    @Override
+    public void chat(final int channel, final String from, final String text, final boolean notice) {
+        main.post(() -> {
+            Client.Events s = screen;
+            if (s != null)
+                s.chat(channel, from, text, notice);
+        });
+    }
 }

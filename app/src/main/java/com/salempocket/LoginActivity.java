@@ -36,15 +36,16 @@ public class LoginActivity extends Activity implements Client.Events {
         /* a newer build on GitHub? offer it */
         Updater.check(this, true);
         prefs = getSharedPreferences("login", MODE_PRIVATE);
+        /* the game's painted login picture behind a parchment card */
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 28), Ui.dp(this, 48), Ui.dp(this, 28), Ui.dp(this, 28));
-        col.setBackgroundColor(Ui.BG);
+        col.setBackground(SalemLook.card(this));
+        col.setPadding(Ui.dp(this, 22), Ui.dp(this, 18), Ui.dp(this, 22), Ui.dp(this, 20));
 
-        TextView title = Ui.label(this, "Salem Pocket", 28, Ui.TEXT, true);
-        col.addView(title);
-        TextView sub = Ui.label(this, "Prototype \u00b7 build from GitHub", 14, Ui.TEXT2, false);
-        sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 28));
+        col.addView(SalemLook.title(this, "Salem", 40));
+        TextView sub = SalemLook.text(this, "Pocket \u00b7 a colonist's companion", 14, false);
+        sub.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        sub.setPadding(0, 0, 0, Ui.dp(this, 18));
         col.addView(sub);
 
         user = field("Account", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -53,20 +54,22 @@ public class LoginActivity extends Activity implements Client.Events {
         col.addView(pass);
         keep = new CheckBox(this);
         keep.setText("Stay logged in (keeps a login token, never your password)");
-        keep.setTextColor(Ui.TEXT2);
-        keep.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        keep.setTextColor(SalemLook.INK2);
+        keep.setTypeface(SalemLook.SERIF);
+        keep.setButtonTintList(android.content.res.ColorStateList.valueOf(SalemLook.WAX));
         keep.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
         col.addView(keep);
         host = field("Server", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         host.setText(prefs.getString("host", Client.DEFAULT_HOST));
         col.addView(host);
 
-        go = Ui.button(this, "Log in", true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 18);
+        go = SalemLook.button(this, "Enter the Colony", true);
+        go.setTextSize(17);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        lp.topMargin = Ui.dp(this, 16);
         col.addView(go, lp);
-        status = Ui.label(this, "", 14, Ui.TEXT2, false);
-        status.setPadding(0, Ui.dp(this, 14), 0, 0);
+        status = SalemLook.text(this, "", 14, false);
+        status.setPadding(0, Ui.dp(this, 12), 0, 0);
         col.addView(status);
 
         String saved = prefs.getString("account", "");
@@ -77,11 +80,27 @@ public class LoginActivity extends Activity implements Client.Events {
             pass.setHint("Password (not needed: logged in with your saved token)");
 
         go.setOnClickListener(v -> login());
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
-        sv.addView(col);
-        setContentView(sv);
-        getWindow().setStatusBarColor(Ui.BG);
+        setContentView(framed(this, col));
+        SalemLook.statusBar(this);
+    }
+
+    /** The backdrop, and over it the card, low on the screen so the picture's title shows above. */
+    static android.view.View framed(Activity a, LinearLayout card) {
+        android.widget.FrameLayout root = new android.widget.FrameLayout(a);
+        root.setBackgroundColor(SalemLook.NIGHT);
+        root.addView(new SalemLook.Backdrop(a), new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT, 0));
+        ScrollView sv = new ScrollView(a);
+        sv.setFillViewport(true);
+        LinearLayout outer = new LinearLayout(a);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setGravity(android.view.Gravity.BOTTOM);
+        outer.setPadding(Ui.dp(a, 18), Ui.dp(a, 150), Ui.dp(a, 18), Ui.dp(a, 28));
+        outer.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sv.addView(outer);
+        root.addView(sv, new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                      android.widget.FrameLayout.LayoutParams.MATCH_PARENT, 0));
+        return root;
     }
 
     private EditText field(String hint, int type) {
@@ -89,9 +108,7 @@ public class LoginActivity extends Activity implements Client.Events {
         e.setHint(hint);
         e.setInputType(type);
         e.setSingleLine(true);
-        e.setTextColor(Ui.TEXT);
-        e.setHintTextColor(Ui.alpha(Ui.TEXT2, 150));
-        e.setBackground(Ui.box(this, Ui.FIELD, Ui.LINE, 8));
+        SalemLook.field(e);
         e.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(this, 10);
@@ -107,7 +124,7 @@ public class LoginActivity extends Activity implements Client.Events {
 
     private void say(String s, boolean bad) {
         status.setText(s);
-        status.setTextColor(bad ? Ui.ERR : Ui.TEXT2);
+        status.setTextColor(bad ? SalemLook.WAX : SalemLook.INK2);
     }
 
     private void login() {

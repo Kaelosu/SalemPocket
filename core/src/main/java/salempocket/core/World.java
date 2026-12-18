@@ -69,7 +69,12 @@ public final class World {
         public List<Equ> equ = java.util.Collections.emptyList();
         /** Pose resources (animations) and their sprite data; the changing pose sequence number. */
         public List<int[]> poses = java.util.Collections.emptyList();
-        public int poseSeq;
+        public int poseSeq = -1;
+        /** A one-off move (a swing, an attack) played once over the others, at least `ttime` seconds; and a count
+         *  that goes up each time one comes. */
+        public List<int[]> tposes = java.util.Collections.emptyList();
+        public float ttime;
+        public int tposeCount;
         /** Goes up with every change to its looks. */
         public int looks;
         /** Effects on it (climbing, a glow, a sound...): overlay id to [resource id, sprite data bytes..., start time]. */
@@ -122,6 +127,9 @@ public final class World {
             g.equ = equ;
             g.poses = poses;
             g.poseSeq = poseSeq;
+            g.tposes = tposes;
+            g.ttime = ttime;
+            g.tposeCount = tposeCount;
             g.looks = looks;
             g.overlays = overlays;
             return g;

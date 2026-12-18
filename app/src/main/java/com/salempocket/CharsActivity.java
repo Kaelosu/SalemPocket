@@ -22,25 +22,89 @@ public class CharsActivity extends Activity implements Client.Events {
         super.onCreate(b);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(Ui.BG);
-        col.setPadding(Ui.dp(this, 24), Ui.dp(this, 40), Ui.dp(this, 24), Ui.dp(this, 24));
-        col.addView(Ui.label(this, "Characters", 26, Ui.TEXT, true));
-        status = Ui.label(this, "Waiting for the list\u2026", 14, Ui.TEXT2, false);
-        status.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 18));
+        col.setBackground(SalemLook.card(this));
+        col.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 18));
+        col.addView(SalemLook.title(this, "Your Colonists", 30));
+        status = SalemLook.text(this, "Waiting for the list\u2026", 14, false);
+        status.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        status.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 14));
         col.addView(status);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         col.addView(list);
-        android.widget.Button log = Ui.button(this, "Log", false);
+        /* what the server puts up to make a new character */
+        form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        col.addView(form);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        newChar = SalemLook.button(this, "New character", true);
+        newChar.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null) {
+                c.newCharacter();
+                status.setText("Making a new character\u2026");
+            }
+        });
+        newChar.setVisibility(android.view.View.GONE);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1);
+        np.rightMargin = Ui.dp(this, 8);
+        row.addView(newChar, np);
+        android.widget.Button log = SalemLook.button(this, "Log", false);
         log.setOnClickListener(v -> Ui.showLog(this));
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
-        llp.topMargin = Ui.dp(this, 20);
-        col.addView(log, llp);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
-        sv.addView(col);
-        setContentView(sv);
-        getWindow().setStatusBarColor(Ui.BG);
+        row.addView(log, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 46)));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = Ui.dp(this, 14);
+        col.addView(row, rp);
+        setContentView(LoginActivity.framed(this, col));
+        SalemLook.statusBar(this);
+    }
+
+    private LinearLayout form;
+    private android.widget.Button newChar;
+
+    /** The server's character-making form: its text, boxes to fill in and buttons, as they are. */
+    private void showForm(Client c) {
+        form.removeAllViews();
+        for (final Client.FormPart f : c.form()) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(this, 6);
+            switch (f.type) {
+                case "lbl":
+                    form.addView(SalemLook.text(this, f.text, 15, true), lp);
+                    break;
+                case "text": {
+                    final android.widget.EditText e = new android.widget.EditText(this);
+                    e.setText(f.text);
+                    e.setSingleLine(true);
+                    SalemLook.field(e);
+                    e.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+                    LinearLayout r = new LinearLayout(this);
+                    r.setOrientation(LinearLayout.HORIZONTAL);
+                    r.addView(e, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                    android.widget.Button ok = SalemLook.button(this, "OK", true);
+                    ok.setOnClickListener(v -> c.formAct(f, e.getText().toString(), false));
+                    LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
+                    op.leftMargin = Ui.dp(this, 6);
+                    r.addView(ok, op);
+                    form.addView(r, lp);
+                    break;
+                }
+                case "chk": {
+                    final android.widget.CheckBox k = new android.widget.CheckBox(this);
+                    k.setText(f.text);
+                    k.setTextColor(SalemLook.INK);
+                    k.setOnClickListener(v -> c.formAct(f, null, k.isChecked()));
+                    form.addView(k, lp);
+                    break;
+                }
+                default: {
+                    android.widget.Button b = SalemLook.button(this, f.text, true);
+                    b.setOnClickListener(v -> c.formAct(f, null, false));
+                    form.addView(b, lp);
+                }
+            }
+        }
     }
 
     @Override
@@ -61,16 +125,26 @@ public class CharsActivity extends Activity implements Client.Events {
     @Override
     public void characters(List<String> names) {
         list.removeAllViews();
+        Client cl = App.get().client;
+        if (cl != null) {
+            newChar.setVisibility(cl.canMakeCharacter() ? android.view.View.VISIBLE : android.view.View.GONE);
+            showForm(cl);
+        }
         for (final String n : names) {
-            TextView row = Ui.label(this, n, 18, Ui.TEXT, true);
-            row.setBackground(Ui.box(this, Ui.PANEL, Ui.LINE, 10));
+            TextView row = SalemLook.text(this, n, 19, true);
+            android.graphics.drawable.GradientDrawable rb = new android.graphics.drawable.GradientDrawable();
+            rb.setColor(0xfffaf3df);
+            rb.setCornerRadius(Ui.dp(this, 5));
+            rb.setStroke(Ui.dp(this, 1), SalemLook.RIM);
+            row.setBackground(rb);
             row.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = Ui.dp(this, 10);
             row.setOnClickListener(v -> play(n));
             list.addView(row, lp);
         }
-        status.setText(names.isEmpty() ? "Waiting for the list\u2026" : "Tap a character to play.");
+        status.setText(names.isEmpty() ? (cl != null && cl.canMakeCharacter() ? "No colonists yet: make one." : "Waiting for the list\u2026")
+                                       : "Tap a colonist to play.");
     }
 
     private void play(String name) {

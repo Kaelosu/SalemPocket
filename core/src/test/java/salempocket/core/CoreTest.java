@@ -636,7 +636,7 @@ public class CoreTest {
                   .addint32(-1).adduint8(1),
               wdgmsg(3, "gavail", 1), wdgmsg(3, "cravail", 21), wdgmsg(3, "gobble", 1, 1), wdgmsg(3, "gtm", 1000, 2000, 0, 500),
               wdgmsg(3, "gtypemod", 20, 135), wdgmsg(3, "glvls", 3));
-        /* seq 70-82 */
+        /* seq 70-81 */
         check(waitFor(() -> c.feast().points == 3, 2000), "it all arrived");
         Panels.Win trader = null;
         for (Panels.Win w : c.panels().windows)
@@ -661,6 +661,53 @@ public class CoreTest {
         for (String w : new String[] {"71 buy []", "73 take []", "73 drop []", "3 dwalk [750]", "3 dwalk []"})
             check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
         check(f.wdgmsgs().stream().filter(x -> x.startsWith("3 dwalk [")).count() == 2, "nearly the same way isn't sent again");
+        System.out.println("G15. chat channels, an NPC's talk, a record's log, the plain cursor, item names as the game builds them");
+        f.rel(82, newwdg(90, "buddy", 3, new Object[] {new Coord(0, 0)}), wdgmsg(90, "add", 77, "Abigail", 1, 0, 1),
+              newwdg(91, "mchat", 3, new Object[] {new Coord(0, 0)}, "Area Chat", 0),
+              wdgmsg(91, "msg", 77, "Hello there"),
+              newwdg(92, "pmchat", 3, new Object[] {new Coord(0, 0)}, 77),
+              wdgmsg(92, "msg", "in", "psst"),
+              newwdg(93, "npc", 3, new Object[] {new Coord(0, 0)}, new Coord(300, 200), "Town Clerk"),
+              wdgmsg(93, "log", "Welcome to the register."), wdgmsg(93, "btns", "View register", "Goodbye"),
+              newwdg(94, "wnd", 3, new Object[] {new Coord(0, 0)}, new Coord(300, 200), "Court Record"),
+              newwdg(95, "log", 94, new Object[] {new Coord(0, 0)}, new Coord(280, 180)), wdgmsg(95, "apnd", "Case 1: theft"),
+              newwdg(96, "weirdthing", 94, new Object[] {new Coord(0, 0)}),
+              wdgmsg(4, "curs", "gfx/hud/curs/arw"),
+              resid(42, "ui/tt/defn"), resid(43, "ui/tt/cn"), resid(44, "ui/tt/adhoc"),
+              newwdg(97, "item", 10, new Object[] {new Coord(2, 3)}, 21),
+              wdgmsg(97, "tt", new Object[] {42}, new Object[] {44, "Made from Wheat"}),
+              newwdg(98, "item", 10, new Object[] {new Coord(3, 2)}, 21),
+              wdgmsg(98, "tt", new Object[] {43, "Lucky Carrot"}, new Object[] {44, "gfx/invobjs/carrot"}));
+        /* seq 82-103 */
+        check(waitFor(() -> c.chats().size() == 2 && c.chats().get(1).lines.size() == 1, 2000), "two chat channels");
+        List<Client.Chat> chs = c.chats();
+        check(chs.get(0).name.equals("Area Chat") && chs.get(0).lines.get(0)[0].equals("Abigail") && chs.get(0).lines.get(0)[1].equals("Hello there"),
+              "area chat: who said what, by the buddy list's names");
+        check(chs.get(1).kind.equals("private") && chs.get(1).name.equals("Abigail") && chs.get(1).unread == 1, "a private talk named for the person, unread");
+        check(c.unreadChat() == 2, "two lines unread");
+        c.chatSeen(chs.get(1).id);
+        check(c.unreadChat() == 1, "seen");
+        c.say(91, "Hi Abigail");
+        check(waitFor(() -> f.wdgmsgs().contains("91 msg [Hi Abigail]"), 2000), "saying something");
+        check(waitFor(() -> c.panels().windows.size() >= 2, 2000), "the clerk and the record");
+        Panels.Win clerk = null, record = null;
+        for (Panels.Win w : c.panels().windows) {
+            if (w.id == 93)
+                clerk = w;
+            if (w.id == 94)
+                record = w;
+        }
+        check(clerk != null && clerk.npc && clerk.lines.get(0).startsWith("Welcome") && clerk.choices.size() == 2, "an NPC's words and answers");
+        check(record != null && record.lines.size() == 1 && record.unknown.contains("weirdthing"), "a record's lines, and what the app can't show");
+        c.answer(clerk, 0);
+        check(waitFor(() -> f.wdgmsgs().contains("93 btn [0]"), 2000), "answering the NPC");
+        check(c.cursor() == null, "the plain arrow cursor isn't an action waiting");
+        check(waitFor(() -> c.panels().inventory.at(new Coord(3, 2)) != null && "Lucky Carrot".equals(c.panels().inventory.at(new Coord(3, 2)).name), 2000),
+              "a named item keeps its own name");
+        Panels.Item plain = c.panels().inventory.at(new Coord(2, 3));
+        check(plain != null && plain.name == null && plain.info.equals(Arrays.asList("Made from Wheat")),
+              "an ordinary item: no name of its own (its resource's is used), its lines kept: " + (plain == null ? null : plain.name + " " + plain.info));
+        check(c.panels().inventory.at(new Coord(3, 2)).info.isEmpty(), "resource names aren't shown as lines");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

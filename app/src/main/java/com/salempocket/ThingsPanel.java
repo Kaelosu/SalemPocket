@@ -203,6 +203,29 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 bin(b, holding);
             if (!w.shops.isEmpty())
                 shops(w, holding);
+            if (!w.lines.isEmpty()) {
+                /* what's said, or a record's lines: the latest at the bottom */
+                StringBuilder t = new StringBuilder();
+                for (int i = Math.max(0, w.lines.size() - 60); i < w.lines.size(); i++)
+                    t.append(t.length() > 0 ? "\n" : "").append(w.lines.get(i));
+                TextView tv = Ui.label(ctx, t.toString(), 14, Ui.TEXT, false);
+                tv.setTextIsSelectable(true);
+                tv.setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 8));
+                body.addView(tv);
+            }
+            for (int i = 0; i < w.choices.size(); i++) {
+                final int k = i;
+                Button b = Ui.button(ctx, w.choices.get(i), true);
+                b.setTextSize(14);
+                b.setAllCaps(false);
+                b.setOnClickListener(v -> client.answer(w, k));
+                LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                lp.setMargins(0, Ui.dp(ctx, 4), 0, 0);
+                body.addView(b, lp);
+            }
+            if (!w.unknown.isEmpty() && w.invs.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty())
+                body.addView(Ui.label(ctx, "This window has things the app can't show yet (" + String.join(", ", w.unknown)
+                                           + "). It's noted in the log.", 12, Ui.TEXT2, false));
             for (Panels.Label l : w.labels)
                 if (l.text != null && !l.text.isEmpty())
                     body.addView(Ui.label(ctx, l.text, 13, Ui.TEXT, false));

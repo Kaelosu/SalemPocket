@@ -114,6 +114,13 @@ public final class Panels {
         public final List<Button> buttons = new ArrayList<Button>();
         public final List<Label> labels = new ArrayList<Label>();
         public final List<Shop> shops = new ArrayList<Shop>();
+        /** Text it shows (an NPC's words, a record's lines), oldest first; and an NPC's answers to choose from. */
+        public final List<String> lines = new ArrayList<String>();
+        public final List<String> choices = new ArrayList<String>();
+        /** Whether it is an NPC's conversation ("npc": its choices are sent back as "btn"). */
+        public boolean npc;
+        /** Kinds of things in it the app can't show (for the log, and to say so). */
+        public final List<String> unknown = new ArrayList<String>();
         /** Whether it was made just to hold a stack's or a bag's things (no window of its own in the game). */
         public boolean loose;
 
@@ -228,6 +235,12 @@ public final class Panels {
     private final Map<Integer, Button> buttons = new HashMap<Integer, Button>();
     private final Map<Integer, Label> labels = new HashMap<Integer, Label>();
     private final Map<Integer, Shop> shops = new HashMap<Integer, Shop>();
+    /** Text logs in windows: log widget -> its window. */
+    private final Map<Integer, Integer> logs = new HashMap<Integer, Integer>();
+    /** Widget kinds shown (or deliberately left out) inside windows. */
+    static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
+        "inv", "isbox", "item", "btn", "lbl", "log", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
+        "sm", "make", "epry"));
 
     private void describeShop(Shop sh, Object[] tt) {
         if (tt == null)
@@ -261,7 +274,32 @@ public final class Panels {
     /** A new widget; `gameui` and `parentType` tell where it goes. Returns true if it's one of these. */
     boolean created(int id, String type, int parent, String parentType, boolean underGameUi, Object[] pargs, Object[] cargs) {
         tree.put(id, parent);
+        if (!type.equals("wnd") && !type.equals("npc")) {
+            /* something in a window: remembered as unknown until a case below takes it */
+            Win in = windowOf(parent);
+            if (in != null && !KNOWN.contains(type) && !in.unknown.contains(type) && in.unknown.size() < 10)
+                in.unknown.add(type);
+        }
         switch (type) {
+            case "npc": {
+                /* talking to an NPC: a log of what's said and buttons to answer */
+                Win w = new Win(id);
+                w.caption = cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "Talk";
+                w.npc = true;
+                wins.put(id, w);
+                version++;
+                return true;
+            }
+            case "log": {
+                /* a log of text in a window (a record, a register) */
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                logs.put(id, w.id);
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
             case "ui/shopbox":
             case "ui/sellbox":
             case "ui/pshopbox": {
@@ -428,6 +466,33 @@ public final class Panels {
             version++;
             return true;
         }
+        Win nw = wins.get(id);
+        if (nw != null && nw.npc) {
+            if (name.equals("log") && args.length > 0) {
+                nw.lines.add(String.valueOf(args[0]));
+                while (nw.lines.size() > 200)
+                    nw.lines.remove(0);
+            } else if (name.equals("btns")) {
+                nw.choices.clear();
+                for (Object a : args)
+                    nw.choices.add(String.valueOf(a));
+            } else {
+                return false;
+            }
+            version++;
+            return true;
+        }
+        Integer lw = logs.get(id);
+        if (lw != null && name.equals("apnd") && args.length > 0) {
+            Win w = wins.get(lw);
+            if (w != null) {
+                w.lines.add(String.valueOf(args[0]));
+                while (w.lines.size() > 500)
+                    w.lines.remove(0);
+            }
+            version++;
+            return true;
+        }
         Shop sh = shops.get(id);
         if (sh != null) {
             switch (name) {
@@ -495,6 +560,8 @@ public final class Panels {
             return true;
         }
         boolean was = false;
+        if (logs.remove(id) != null)
+            parents.remove(id);
         Button bt = buttons.remove(id);
         Label lb = labels.remove(id);
         Shop shp = shops.remove(id);
@@ -577,6 +644,22 @@ public final class Panels {
         for (Object o : tt) {
             if (o instanceof Object[]) {
                 Object[] a = (Object[]) o;
+                String rn = names != null && a.length > 0 && a[0] instanceof Number ? names.name(((Number) a[0]).intValue()) : null;
+                if (rn != null) {
+                    /* what made this part of the description: "ui/tt/cn" is a name of its own (a named item), "ui/tt/defn"
+                     * the item's usual name (its resource's), "ui/tt/adhoc" a line of text; others carry numbers */
+                    if (rn.equals("ui/tt/cn")) {
+                        if (a.length > 1 && a[1] instanceof String)
+                            name = (String) a[1];
+                    } else if (!rn.equals("ui/tt/defn")) {
+                        for (int i = 1; i < a.length; i++)
+                            if (a[i] instanceof String && !((String) a[i]).isEmpty() && ((String) a[i]).indexOf('/') < 0 && info.size() < 8) {
+                                info.add((String) a[i]);
+                                break;
+                            }
+                    }
+                    continue;
+                }
                 for (int i = 1; i < a.length; i++) {
                     if (a[i] instanceof String && !((String) a[i]).isEmpty()) {
                         if (name == null)
@@ -668,7 +751,8 @@ public final class Panels {
         Inv main = mainInv >= 0 ? copy(invs.get(mainInv)) : null;
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
-            if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty())
+            if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty()
+                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
@@ -679,6 +763,10 @@ public final class Panels {
                 c.labels.add(new Label(l.id, l.text));
             for (Shop x : w.shops)
                 c.shops.add(x.copy());
+            c.lines.addAll(w.lines);
+            c.choices.addAll(w.choices);
+            c.npc = w.npc;
+            c.unknown.addAll(w.unknown);
             for (Inv v : w.invs)
                 c.invs.add(copy(v));
             for (Bin b : w.bins) {

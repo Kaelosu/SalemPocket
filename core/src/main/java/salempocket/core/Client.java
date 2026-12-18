@@ -44,6 +44,10 @@ public final class Client implements Session.Listener {
 
         /** An item's own menu options, asked for with {@link Client#peekMenu}. */
         void itemOptions(int item, List<String> options);
+
+        /** A chat line came (from, text; `notice` if it should be pointed out), or a channel opened or closed (nulls). */
+        default void chat(int channel, String from, String text, boolean notice) {
+        }
     }
 
     /** What a login gives: the account, the cookie for the game server and, if asked for, a token for next time. */
@@ -160,6 +164,88 @@ public final class Client implements Session.Listener {
     }
 
     /** Plays a character from the list. */
+    /* ---------------------------------------------------------------- making a new character */
+
+    /** A thing on the character screen the server put there: a button, a text box, a label, a tick box. */
+    public static final class FormPart {
+        public final int id;
+        public final String type;
+        public String text;
+
+        FormPart(int id, String type, String text) {
+            this.id = id;
+            this.type = type;
+            this.text = text;
+        }
+    }
+
+    /** The character screen's "new character" button (an image button), or -1. */
+    private int newCharButton = -1;
+    private final java.util.LinkedHashMap<Integer, FormPart> form = new java.util.LinkedHashMap<Integer, FormPart>();
+
+    public boolean canMakeCharacter() {
+        return newCharButton >= 0;
+    }
+
+    /** Presses the character screen's button for a new character. */
+    public synchronized void newCharacter() {
+        if (newCharButton < 0)
+            return;
+        trace("new character");
+        watchUntil = System.currentTimeMillis() + 60000;
+        session.wdgmsg(newCharButton, "activate");
+    }
+
+    /** What the server has put on the character screen to fill in (when making a character). */
+    public synchronized List<FormPart> form() {
+        List<FormPart> l = new ArrayList<FormPart>();
+        for (FormPart f : form.values())
+            l.add(new FormPart(f.id, f.type, f.text));
+        return l;
+    }
+
+    /** Presses a button, or sends a text box's text, or ticks a box, on the character screen. */
+    public synchronized void formAct(FormPart f, String text, boolean tick) {
+        trace("form " + f.type + " " + f.id);
+        if (f.type.equals("text"))
+            session.wdgmsg(f.id, "activate", text == null ? "" : text);
+        else if (f.type.equals("chk"))
+            session.wdgmsg(f.id, "ch", tick ? 1 : 0);
+        else
+            session.wdgmsg(f.id, "activate");
+    }
+
+    /** A widget before the game screen (the character screen's); true if it's kept for the form. */
+    private boolean formWidget(int id, String t, Object[] cargs) {
+        if (gameui >= 0)
+            return false;
+        switch (t) {
+            case "ibtn":
+                if (newCharButton < 0 && charlist >= 0) {
+                    newCharButton = id;
+                } else {
+                    form.put(id, new FormPart(id, "btn", "Next"));
+                }
+                break;
+            case "btn":
+                form.put(id, new FormPart(id, "btn", cargs.length > 1 ? String.valueOf(cargs[1]) : "OK"));
+                break;
+            case "text":
+                form.put(id, new FormPart(id, "text", cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : ""));
+                break;
+            case "lbl":
+                form.put(id, new FormPart(id, "lbl", cargs.length > 0 ? String.valueOf(cargs[0]) : ""));
+                break;
+            case "chk":
+                form.put(id, new FormPart(id, "chk", cargs.length > 0 ? String.valueOf(cargs[0]) : ""));
+                break;
+            default:
+                return false;
+        }
+        events.characters(new ArrayList<String>(chars));
+        return true;
+    }
+
     public synchronized void play(String name) {
         if (charlist < 0)
             throw new IllegalStateException("no character list");
@@ -489,6 +575,12 @@ public final class Client implements Session.Listener {
         session.wdgmsg(b.id, "activate");
     }
 
+    /** Answers an NPC: the choice's number. */
+    public synchronized void answer(Panels.Win w, int choice) {
+        trace("answer " + w.id + " " + choice);
+        session.wdgmsg(w.id, "btn", choice);
+    }
+
     public synchronized void close(Panels.Win w) {
         if (panels.isWindow(w.id) && w.id >= 0)
             session.wdgmsg(w.id, "close");
@@ -568,6 +660,12 @@ public final class Client implements Session.Listener {
             || t.equals("btn") || t.equals("lbl") || (!t.equals("item") && !t.equals("sm") && widgets.size() < 400))
             trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") || t.equals("wnd") || t.equals("btn") || t.equals("lbl") || t.equals("inv")
                     ? " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs) : ""));
+        if (chatWidget(id, t, cargs))
+            return;
+        if (formWidget(id, t, cargs))
+            return;
+        if (t.equals("buddy"))
+            buddyWidget = id;
         switch (t) {
             case "charlist":
                 charlist = id;
@@ -812,6 +910,159 @@ public final class Client implements Session.Listener {
         }
     }
 
+    /* ---------------------------------------------------------------- chat */
+
+    /** A chat channel: area chat, the village's, party, a private talk with someone, or a log. */
+    public static final class Chat {
+        public final int id;
+        /** "area" (and other named channels), "party", "private", "log". */
+        public final String kind;
+        public String name;
+        /** Whether the game wants new lines here to be noticed (mention it), and whether you can write here. */
+        public boolean notify, canSend;
+        public final List<String[]> lines = new ArrayList<String[]>();
+        /** Lines that came since you last looked. */
+        public int unread;
+
+        Chat(int id, String kind, String name) {
+            this.id = id;
+            this.kind = kind;
+            this.name = name;
+        }
+
+        Chat copy() {
+            Chat c = new Chat(id, kind, name);
+            c.notify = notify;
+            c.canSend = canSend;
+            c.lines.addAll(lines);
+            c.unread = unread;
+            return c;
+        }
+    }
+
+    private final java.util.LinkedHashMap<Integer, Chat> chats = new java.util.LinkedHashMap<Integer, Chat>();
+    /** Your buddies' (memorised people's) names by id. */
+    private final Map<Integer, String> buddyNames = new java.util.HashMap<Integer, String>();
+    private int buddyWidget = -1;
+    public volatile int chatVersion;
+
+    /** The chat channels, in the order they came. */
+    public synchronized List<Chat> chats() {
+        List<Chat> l = new ArrayList<Chat>();
+        for (Chat c : chats.values())
+            l.add(c.copy());
+        return l;
+    }
+
+    /** Lines not yet looked at, over all channels that want noticing. */
+    public synchronized int unreadChat() {
+        int n = 0;
+        for (Chat c : chats.values())
+            n += c.unread;
+        return n;
+    }
+
+    public synchronized void chatSeen(int id) {
+        Chat c = chats.get(id);
+        if (c != null && c.unread > 0) {
+            c.unread = 0;
+            chatVersion++;
+        }
+    }
+
+    public synchronized void say(int chat, String text) {
+        if (chats.containsKey(chat) && text != null && !text.trim().isEmpty())
+            session.wdgmsg(chat, "msg", text);
+    }
+
+    private String who(Object from) {
+        if (!(from instanceof Number))
+            return "You";
+        String n = buddyNames.get(((Number) from).intValue());
+        return n != null ? n : "Someone";
+    }
+
+    private static String chatText(Object o) {
+        /* the game's rich-text marks ($col[..]{...}, $b{...}): just the words */
+        String s = String.valueOf(o);
+        return s.replaceAll("\\$[a-z]+(\\[[^\\]]*\\])?\\{", "").replace("}", "");
+    }
+
+    private void chatLine(Chat c, String from, String text, boolean mine) {
+        c.lines.add(new String[] {from, text, String.valueOf(System.currentTimeMillis()), mine ? "1" : "0"});
+        while (c.lines.size() > 300)
+            c.lines.remove(0);
+        if (!mine)
+            c.unread++;
+        chatVersion++;
+        events.chat(c.id, from, text, c.notify || c.kind.equals("private") || c.kind.equals("party"));
+    }
+
+    /** A new widget that is a chat channel; true if it was one. */
+    private boolean chatWidget(int id, String t, Object[] cargs) {
+        Chat c;
+        switch (t) {
+            case "mchat":
+                c = new Chat(id, "area", cargs.length > 0 ? String.valueOf(cargs[0]) : "Chat");
+                c.notify = cargs.length > 1 && Panels.num(cargs[1]) != 0;
+                c.canSend = true;
+                break;
+            case "pchat":
+                c = new Chat(id, "party", "Party");
+                c.notify = true;
+                c.canSend = true;
+                break;
+            case "pmchat": {
+                int other = cargs.length > 0 ? Panels.num(cargs[0]) : -1;
+                String n = buddyNames.get(other);
+                c = new Chat(id, "private", n != null ? n : "Private");
+                c.notify = true;
+                c.canSend = true;
+                break;
+            }
+            case "schan":
+                c = new Chat(id, "log", cargs.length > 0 ? String.valueOf(cargs[0]) : "Log");
+                break;
+            default:
+                return false;
+        }
+        chats.put(id, c);
+        chatVersion++;
+        events.chat(id, null, null, false);
+        return true;
+    }
+
+    /** A message to a chat channel (or the buddy list); true if it was one. */
+    private boolean chatMessage(int id, String name, Object[] args) {
+        if (id == buddyWidget) {
+            if (name.equals("add") && args.length > 1)
+                buddyNames.put(Panels.num(args[0]), String.valueOf(args[1]));
+            else if (name.equals("chnm") && args.length > 1)
+                buddyNames.put(Panels.num(args[0]), String.valueOf(args[1]));
+            else if (name.equals("rm") && args.length > 0)
+                buddyNames.remove(Panels.num(args[0]));
+            return true;
+        }
+        Chat c = chats.get(id);
+        if (c == null || !(name.equals("msg") || name.equals("log")))
+            return false;
+        if (c.kind.equals("private")) {
+            boolean in = args.length > 0 && "in".equals(args[0]);
+            if (args.length > 1)
+                chatLine(c, in ? c.name : "You", chatText(args[1]), !in);
+        } else if (c.kind.equals("party")) {
+            if (args.length > 2)
+                chatLine(c, who(args[0]), chatText(args[2]), !(args[0] instanceof Number));
+        } else if (c.kind.equals("log")) {
+            if (args.length > 0)
+                chatLine(c, "", chatText(args[0]), false);
+        } else {
+            if (args.length > 1)
+                chatLine(c, who(args[0]), chatText(args[1]), !(args[0] instanceof Number));
+        }
+        return true;
+    }
+
     /* ---------------------------------------------------------------- shops */
 
     /** Buys what a shop box (a stall's goods) offers. */
@@ -926,6 +1177,12 @@ public final class Client implements Session.Listener {
     public synchronized void widgetMessage(int id, String name, Object[] args) {
         if (watching() && !name.equals("tt"))
             trace("< " + id + " " + name + " " + java.util.Arrays.deepToString(args));
+        try {
+            if (chatMessage(id, name, args))
+                return;
+        } catch (RuntimeException e) {
+            trace("chat message " + name + " couldn't be read", e);
+        }
         Panels.Menu m = panels.menu;
         try {
             if (panels.message(id, name, args)) {
@@ -945,6 +1202,9 @@ public final class Client implements Session.Listener {
             mapCentre = (Coord) args[0];
         } else if (name.equals("curs") && (id == mapview || id == gameui || id == 0)) {
             cursor = args.length > 0 && args[0] instanceof String ? (String) args[0] : null;
+            /* the plain arrow is the normal cursor: nothing armed */
+            if (cursor != null && (cursor.isEmpty() || cursor.equals("gfx/hud/curs/arw") || cursor.endsWith("/arw")))
+                cursor = null;
             events.status();
         } else if (fightview >= 0 && id == fightview) {
             if (name.equals("new") && args.length > 0)
@@ -1000,6 +1260,14 @@ public final class Client implements Session.Listener {
 
     @Override
     public synchronized void destroyWidget(int id) {
+        if (form.remove(id) != null)
+            events.characters(new ArrayList<String>(chars));
+        if (id == newCharButton)
+            newCharButton = -1;
+        if (chats.remove(id) != null) {
+            chatVersion++;
+            events.chat(id, null, null, false);
+        }
         if (watching())
             trace("< destroy " + id);
         /* a widget's children go with it (the server only names the top one) */

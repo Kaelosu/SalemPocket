@@ -449,16 +449,24 @@ public final class Session {
                         case OD_CMPPOSE: {
                             int pfl = m.uint8();
                             int seq = m.uint8();
-                            List<int[]> poses = null;
+                            List<int[]> poses = null, tposes = null;
+                            float ttime = 0;
                             if ((pfl & 2) != 0)
                                 poses = resList(m);
                             if ((pfl & 4) != 0) {
-                                resList(m);
-                                m.uint8();
+                                /* a one-off move (a cleave, a stab): played once, then back to the poses */
+                                tposes = resList(m);
+                                ttime = m.uint8() / 10f;
                             }
-                            if (g != null && poses != null) {
-                                g.poses = poses;
+                            if (g != null && g.poseSeq != seq) {
                                 g.poseSeq = seq;
+                                if (poses != null)
+                                    g.poses = poses;
+                                if (tposes != null) {
+                                    g.tposes = tposes;
+                                    g.ttime = ttime;
+                                    g.tposeCount++;
+                                }
                                 g.looks++;
                             }
                             break;

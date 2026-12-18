@@ -474,7 +474,17 @@ public final class Scene3 {
         final Map<Model, Model.Geom> skinned = new HashMap<Model, Model.Geom>();
         /** While climbing: how far the body has moved (model space: forward and up). */
         float[] lift;
+        /** A one-off move playing (a swing), and how long it must at least last; which one it was. */
+        List<Pose.Playing> once;
+        float onceLeft;
+        int onceCount;
+        /** The pose being eased away from (after a change), and how much of it is left (1 to 0). */
+        float[][][] old;
+        float oldLeft;
     }
+
+    /** How long poses take to ease into each other (seconds), as the desktop's. */
+    static final float IPOLLEN = 0.2f;
 
     private final Map<Long, Animated> animated = new HashMap<Long, Animated>();
     private final Map<Model, Pose> restPoses = new java.util.WeakHashMap<Model, Pose>();
@@ -504,7 +514,13 @@ public final class Scene3 {
             a.pose = new Pose(bm);
             a.last = now;
         }
-        if (a.poseSeq != g.poseSeq || a.poses != g.poses || !a.posesReady) {
+        boolean changed = a.poseSeq != g.poseSeq || a.poses != g.poses;
+        if (changed || !a.posesReady) {
+            if (changed && a.posesReady) {
+                /* ease from where it is now into the new poses */
+                a.old = a.pose.snapshot();
+                a.oldLeft = 1;
+            }
             a.poseSeq = g.poseSeq;
             a.poses = g.poses;
             a.playing.clear();
@@ -522,16 +538,67 @@ public final class Scene3 {
                 Pose.select(pm, pr.length > 1 ? mask : 0, a.playing);
             }
         }
+        if (a.onceCount != g.tposeCount) {
+            /* a one-off move: all its animations played once from the start, for at least its time */
+            List<Pose.Playing> once = new ArrayList<Pose.Playing>();
+            boolean ready = true;
+            for (int[] pr : g.tposes) {
+                Model pm = Model.of(res(pr[0]));
+                if (pm == null) {
+                    if (res(pr[0]) == null)
+                        ready = false;
+                    continue;
+                }
+                for (Model.Anim an : pm.anims) {
+                    Pose.Playing p = new Pose.Playing(an);
+                    p.mode = 0;
+                    once.add(p);
+                }
+            }
+            if (ready) {
+                a.onceCount = g.tposeCount;
+                if (!once.isEmpty()) {
+                    a.old = a.pose.snapshot();
+                    a.oldLeft = 1;
+                    a.once = once;
+                    a.onceLeft = g.ttime;
+                }
+            }
+        }
         float dt = Math.max(0, Math.min(0.5f, (now - a.last) / 1000f));
         a.last = now;
         double sp = speed(g);
         a.pose.reset();
         a.lift = null;
-        if (animate && !climb(g, a, now))
-            for (Pose.Playing p : a.playing) {
-                p.tick(dt, sp);
-                a.pose.apply(p.anim, p.time);
+        if (animate && !climb(g, a, now)) {
+            if (a.once != null) {
+                boolean done = (a.onceLeft -= dt) < 0;
+                for (Pose.Playing p : a.once) {
+                    p.tick(dt, 0);
+                    a.pose.apply(p.anim, p.time);
+                    if (!Pose.done(p))
+                        done = false;
+                }
+                if (done) {
+                    /* the move is over: ease back into the usual poses */
+                    a.once = null;
+                    a.old = a.pose.snapshot();
+                    a.oldLeft = 1;
+                }
+            } else {
+                for (Pose.Playing p : a.playing) {
+                    p.tick(dt, sp);
+                    a.pose.apply(p.anim, p.time);
+                }
             }
+            if (a.oldLeft > 0) {
+                a.pose.blend(a.old, a.oldLeft);
+                if ((a.oldLeft -= dt / IPOLLEN) <= 0) {
+                    a.oldLeft = 0;
+                    a.old = null;
+                }
+            }
+        }
         a.pose.build();
         return a.pose;
     }

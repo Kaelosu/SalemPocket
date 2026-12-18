@@ -133,10 +133,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         messages.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         messages.setVisibility(View.GONE);
         messages.setMaxLines(4);
-        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Ui.dp(this, 250), FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                   Gravity.TOP | Gravity.LEFT);
-        mp.setMargins(Ui.dp(this, 10), Ui.dp(this, 194), 0, 0);
-        root.addView(messages, mp);
+        /* top left, one under the other: buffs, humours, the game's messages */
+        leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout.LayoutParams lcp = new FrameLayout.LayoutParams(Ui.dp(this, 250), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
+        lcp.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
+        root.addView(leftCol, lcp);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Ui.dp(this, 250), LinearLayout.LayoutParams.WRAP_CONTENT);
+        mp.setMargins(0, Ui.dp(this, 4), 0, 0);
+        leftCol.addView(messages, mp);
 
         /* what's on your cursor, under the status line */
         handBar = new LinearLayout(this);
@@ -173,6 +178,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         tp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
         things.setElevation(Ui.dp(this, 8));
         root.addView(things, tp);
+
+        /* the chat, over the top half (the keyboard comes up under it) */
+        chat = new ChatPanel(this, this::closeChat);
+        chat.setVisibility(View.GONE);
+        FrameLayout.LayoutParams chp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                    (int) (getResources().getDisplayMetrics().heightPixels * 0.5), Gravity.TOP);
+        chp.setMargins(Ui.dp(this, 6), Ui.dp(this, 70), Ui.dp(this, 6), 0);
+        chat.setElevation(Ui.dp(this, 9));
+        root.addView(chat, chp);
 
         actionsPanel = new ActionsPanel(this, this);
         actionsPanel.setVisibility(View.GONE);
@@ -240,9 +254,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             new AlertDialog.Builder(this).setTitle("Humours").setMessage(humours.details(c == null ? 0 : c.insanity()))
                 .setPositiveButton("Close", null).show();
         });
-        FrameLayout.LayoutParams hup = new FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 62), Gravity.TOP | Gravity.LEFT);
-        hup.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
-        root.addView(humours, hup);
+        leftCol.addView(humours, 0, new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 62)));
 
         /* beside the humours: the feasting fork, what you crave, your buffs */
         statusIcons = new StatusIcons(this);
@@ -260,10 +272,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             }
         };
         statusIcons.setVisibility(View.GONE);
-        FrameLayout.LayoutParams sip = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.TOP | Gravity.LEFT);
-        sip.setMargins(Ui.dp(this, 166), Ui.dp(this, 128), Ui.dp(this, 66), 0);
-        root.addView(statusIcons, sip);
+        LinearLayout.LayoutParams sip = new LinearLayout.LayoutParams(Ui.dp(this, 150), LinearLayout.LayoutParams.WRAP_CONTENT);
+        sip.setMargins(0, 0, 0, Ui.dp(this, 4));
+        leftCol.addView(statusIcons, 0, sip);
 
         /* feasting: the gluttony levels, gobble points and the food types' worth, while it lasts */
         feastCard = Ui.label(this, "", 12, Ui.TEXT, false);
@@ -372,8 +383,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
         Button more = round("\u22ef");
+        chatButton = round("\uD83D\uDCAC");
+        chatButton.setOnClickListener(v -> {
+            if (chat.getVisibility() == View.VISIBLE)
+                closeChat();
+            else
+                openChat();
+        });
         more.setOnClickListener(v -> more());
-        for (Button bt : new Button[] {more}) {
+        for (Button bt : new Button[] {more, chatButton}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
             lp.setMargins(0, 0, 0, Ui.dp(this, 8));
             side.addView(bt, lp);
@@ -493,6 +511,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         menu(c.menu());
         status();
         favourites(true);
+        chatBadge();
         tick.post(poll);
         tick.post(targeter);
     }
@@ -752,7 +771,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
 
     @Override
     public void onBackPressed() {
-        if (things.getVisibility() == View.VISIBLE)
+        if (chat.getVisibility() == View.VISIBLE)
+            closeChat();
+        else if (things.getVisibility() == View.VISIBLE)
             closePanel();
         else
             confirmLogout();
@@ -835,7 +856,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             now.add(w.id);
             if (ThingsPanel.question(w))
                 continue;
-            if (!seenWindows.contains(w.id) && (!w.invs.isEmpty() || !w.bins.isEmpty() || !w.shops.isEmpty()))
+            if (!seenWindows.contains(w.id) && (!w.invs.isEmpty() || !w.bins.isEmpty() || !w.shops.isEmpty() || w.npc || !w.lines.isEmpty()
+                                                || !w.unknown.isEmpty()))
                 fresh = true;
         }
         question(c, v);
@@ -958,6 +980,48 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         actionsPanel.setVisibility(View.GONE);
         for (View v : controls)
             v.setVisibility(View.VISIBLE);
+    }
+
+    private LinearLayout leftCol;
+    private ChatPanel chat;
+    private Button chatButton;
+
+    private void openChat() {
+        Client c = App.get().client;
+        chat.setVisibility(View.VISIBLE);
+        chat.show(c);
+        chatBadge();
+    }
+
+    private void closeChat() {
+        chat.setVisibility(View.GONE);
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null)
+            im.hideSoftInputFromWindow(chat.getWindowToken(), 0);
+        chatBadge();
+    }
+
+    /** The chat button shows how many lines wait to be read. */
+    private void chatBadge() {
+        Client c = App.get().client;
+        int n = c == null ? 0 : c.unreadChat();
+        chatButton.setText(n > 0 ? "\uD83D\uDCAC" + (n > 99 ? "99+" : String.valueOf(n)) : "\uD83D\uDCAC");
+        chatButton.setTextSize(n > 0 ? 12 : 16);
+        chatButton.setBackground(Ui.box(this, n > 0 ? Ui.ACCENT : Ui.alpha(Ui.PANEL, 230), Ui.LINE, 23));
+    }
+
+    @Override
+    public void chat(int channel, String from, String text, boolean notice) {
+        Client c = App.get().client;
+        if (c == null)
+            return;
+        if (chat.getVisibility() == View.VISIBLE) {
+            chat.show(c);
+        } else if (text != null && notice) {
+            /* said to you, or in a channel that wants noticing: shown with the game's messages */
+            add("\uD83D\uDCAC " + (from != null && !from.isEmpty() ? from + ": " : "") + text);
+        }
+        chatBadge();
     }
 
     private LinearLayout favBar;
