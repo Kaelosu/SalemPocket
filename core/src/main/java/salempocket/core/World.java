@@ -94,6 +94,14 @@ public final class World {
             return ls != null;
         }
 
+        /** The way it is walking (a unit vector), or null. */
+        public double[] heading() {
+            if (ls == null || lt == null)
+                return null;
+            double dx = lt.x - ls.x, dy = lt.y - ls.y, l = Math.hypot(dx, dy);
+            return l < 1e-6 ? null : new double[] {dx / l, dy / l};
+        }
+
         Gob copy() {
             Gob g = new Gob(id, frame);
             g.rc = rc;

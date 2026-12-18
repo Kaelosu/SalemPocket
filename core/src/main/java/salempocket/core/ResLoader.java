@@ -33,12 +33,29 @@ public final class ResLoader {
     private final String base;
     private final File dir;
     private final ExecutorService pool;
-    private final Map<String, Res> got = new LinkedHashMap<String, Res>(64, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Res> e) {
-            return size() > 600;
+    /**
+     * The resources in memory, least recently used first. Kept by size, not count: the action menu alone asks for
+     * hundreds of small icons, and with a count limit (600) opening it pushed the ground, the models and their
+     * textures out, so the whole world was loaded and drawn again.
+     */
+    private final LinkedHashMap<String, Res> got = new LinkedHashMap<String, Res>(256, 0.75f, true);
+    private long gotBytes;
+    /** How much to keep in memory (bytes of resource files). */
+    public long keepBytes = 80L << 20;
+
+    private void keep(String name, Res r) {
+        Res old = got.put(name, r);
+        if (old != null)
+            gotBytes -= old.bytes;
+        gotBytes += r.bytes;
+        for (java.util.Iterator<Map.Entry<String, Res>> i = got.entrySet().iterator(); gotBytes > keepBytes && got.size() > 1 && i.hasNext();) {
+            Map.Entry<String, Res> e = i.next();
+            if (e.getKey().equals(name))
+                continue;
+            gotBytes -= e.getValue().bytes;
+            i.remove();
         }
-    };
+    }
     private final Set<String> loading = new HashSet<String>();
     private final Map<String, String> failed = new HashMap<String, String>();
     /** Goes up each time a resource arrives. */
@@ -87,7 +104,7 @@ public final class ResLoader {
             synchronized (ResLoader.this) {
                 loading.remove(name);
                 if (r != null)
-                    got.put(name, r);
+                    keep(name, r);
                 else {
                     failed.put(name, why);
                     failures++;

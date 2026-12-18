@@ -133,6 +133,9 @@ public final class Res {
     }
 
     /** Whether this resource holds a 3D model (or a link to one). */
+    /** The file's size (what keeping it in memory costs, roughly). */
+    public int bytes;
+
     public boolean is3d() {
         /* a texture-only resource counts too: clothes, skins and hair colours are textures laid over a body's mesh */
         return raw.containsKey("mesh") || raw.containsKey("skel") || raw.containsKey("skan") || raw.containsKey("rlink") || raw.containsKey("code")
@@ -246,6 +249,7 @@ public final class Res {
             o += len;
         }
         Res r = new Res(name, ver, images, tiles, tooltip, layers, raw);
+        r.bytes = b.length;
         r.action = action;
         r.pagina = pagina;
         return r;

@@ -499,8 +499,8 @@ public class CoreTest {
         check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1433, 1500), 1, 0")), 2000),
               "pushing the stick east walks 3 tiles east of you");
         c.stop();
-        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1400, 1500), 1, 0")), 2000),
-              "letting go stops you where you stand");
+        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1404, 1500), 1, 0")), 2000),
+              "letting go stops you a step ahead, so you keep facing east");
         List<World.Gob> near = c.nearby(55);
         check(!near.isEmpty() && near.get(0).id == 903, "the nearest thing to use: the carrot on the ground, not you: " + near.size());
         check(c.nearby(200).stream().anyMatch(o -> o.id == 900) && c.nearby(200).stream().noneMatch(o -> o.id == 777), "further out, the tree too");

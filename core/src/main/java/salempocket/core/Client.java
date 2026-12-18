@@ -199,14 +199,37 @@ public final class Client implements Session.Listener {
         double l = Math.hypot(dx, dy);
         if (at == null || l < 1e-6)
             return;
+        lastDx = dx / l;
+        lastDy = dy / l;
         walk(new Coord((int) Math.round(at.x + dx / l * dist), (int) Math.round(at.y + dy / l * dist)));
     }
 
-    /** Stops walking: a click where you stand. */
+    /** The way the stick last pointed (a unit vector), or 0, 0. */
+    private double lastDx, lastDy;
+
+    /**
+     * Stops walking: a click just ahead of you, the way you were going. (A click where you stand, rounded, could be a
+     * step behind you or to the side, and the server turned you to face it: you snapped round when you let go.)
+     */
     public synchronized void stop() {
         Coord at = where();
-        if (at != null)
-            walk(at);
+        if (at == null)
+            return;
+        double dx = lastDx, dy = lastDy;
+        World.Gob me = world.gob(player);
+        if (me != null && me.moving()) {
+            /* the way it is actually going, if the server says */
+            double[] v = me.heading();
+            if (v != null) {
+                dx = v[0];
+                dy = v[1];
+            }
+        }
+        if (dx == 0 && dy == 0 && me != null) {
+            dx = Math.cos(me.angle);
+            dy = Math.sin(me.angle);
+        }
+        walk(new Coord((int) Math.round(at.x + dx * 4), (int) Math.round(at.y + dy * 4)));
     }
 
     /** Resource names of things that aren't for using (effects, footprints...). */
