@@ -25,6 +25,9 @@ final class ItemGrid extends View {
 
         /** A long press on an item. */
         void held(Panels.Inv inv, Panels.Item item);
+
+        /** A double tap on an item. */
+        void doubled(Panels.Inv inv, Panels.Item item);
     }
 
     private final Listener listener;
@@ -36,6 +39,8 @@ final class ItemGrid extends View {
     Client client;
     Panels.Inv inv;
     boolean holding;
+    /** The selected item's id (outlined), or -1. */
+    int selected = -1;
 
     ItemGrid(Context ctx, Listener l) {
         super(ctx);
@@ -53,10 +58,21 @@ final class ItemGrid extends View {
             }
 
             @Override
-            public boolean onSingleTapUp(MotionEvent e) {
+            public boolean onSingleTapConfirmed(MotionEvent e) {
                 Coord sq = square(e.getX(), e.getY());
                 if (sq != null && listener != null)
                     listener.tapped(inv, sq, inv.at(sq));
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                Coord sq = square(e.getX(), e.getY());
+                Panels.Item it = sq == null ? null : inv.at(sq);
+                if (it != null && listener != null)
+                    listener.doubled(inv, it);
+                else if (sq != null && listener != null)
+                    listener.tapped(inv, sq, null);
                 return true;
             }
 
@@ -81,7 +97,7 @@ final class ItemGrid extends View {
     /** A square's side in pixels: up to 52dp, smaller if the inventory is wide. */
     float cell(int width) {
         int cols = Math.max(1, inv == null ? 1 : inv.size.x);
-        return Math.min(52 * dp, (width - 2 * dp) / cols);
+        return Math.min(60 * dp, (width - 2 * dp) / cols);
     }
 
     private Coord square(float x, float y) {
@@ -124,6 +140,15 @@ final class ItemGrid extends View {
             if (it.slot == null)
                 continue;
             float x = it.slot.x * s, y = it.slot.y * s;
+            if (it.id == selected) {
+                r.set(x + pad / 2, y + pad / 2, x + s - pad / 2, y + s - pad / 2);
+                fill.setColor(Ui.alpha(Ui.ACCENT, 70));
+                c.drawRoundRect(r, 5 * dp, 5 * dp, fill);
+                line.setColor(Ui.ACCENT);
+                line.setStrokeWidth(2.5f * dp);
+                c.drawRoundRect(r, 5 * dp, 5 * dp, line);
+                line.setStrokeWidth(dp);
+            }
             r.set(x + pad * 2, y + pad * 2, x + s - pad * 2, y + s - pad * 2);
             Bitmap b = Icons.of(client, it.resId);
             if (b != null) {

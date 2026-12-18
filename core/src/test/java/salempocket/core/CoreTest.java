@@ -485,10 +485,37 @@ public class CoreTest {
         f.rel(33, bad, wdgmsg(3, "msg", "After a bad one."));
         check(waitFor(() -> said.contains("After a bad one."), 3000), "the next message still came through");
         check(Client.traceLog().stream().anyMatch(x -> x.contains("couldn't be read; skipped")), "and the bad one is in the app's log");
+
+        System.out.println("G12. the stick, the use button, and moving things in bulk");
+        c.walkToward(1, 0, 33);
+        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1433, 1500), 1, 0")), 2000),
+              "pushing the stick east walks 3 tiles east of you");
+        c.stop();
+        check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 click") && x.contains("(1400, 1500), 1, 0")), 2000),
+              "letting go stops you where you stand");
+        List<World.Gob> near = c.nearby(55);
+        check(!near.isEmpty() && near.get(0).id == 903, "the nearest thing to use: the carrot on the ground, not you: " + near.size());
+        check(c.nearby(200).stream().anyMatch(o -> o.id == 900) && c.nearby(200).stream().noneMatch(o -> o.id == 777), "further out, the tree too");
+        f.rel(35, newwdg(30, "item", 10, new Object[] {new Coord(2, 0)}, 21), newwdg(31, "item", 10, new Object[] {new Coord(3, 0)}, 21),
+              newwdg(32, "item", 10, new Object[] {new Coord(0, 1)}, 20));
+        check(waitFor(() -> c.panels().inventory.items.size() == 4, 2000), "three more things in your inventory");
+        Panels.Item carrot = c.panels().inventory.at(new Coord(1, 0));
+        check(c.transferAllLike(carrot) == 3, "moving all carrots moves the three of them");
+        check(waitFor(() -> f.wdgmsgs().containsAll(Arrays.asList("12 transfer [(0, 0)]", "30 transfer [(0, 0)]", "31 transfer [(0, 0)]")), 2000)
+              && !f.wdgmsgs().contains("32 transfer [(0, 0)]"), "and not the axe");
+        c.drop(c.panels().inventory.at(new Coord(0, 1)));
+        check(waitFor(() -> f.wdgmsgs().contains("32 drop [(0, 0)]"), 2000), "dropping an item on the ground");
+        int before = menus.size();
+        c.open(c.panels().inventory.at(new Coord(2, 0)));
+        f.rel(38, newwdg(40, "sm", 3, new Object[] {new Coord(-1, -1)}, "Split", "Open stack"));
+        check(waitFor(() -> f.wdgmsgs().contains("40 cl [1, 0]"), 2000), "\"Open\" answers the item's menu by itself: " + f.wdgmsgs());
+        check(menus.size() == before && c.menu() == null, "without showing it");
+        f.rel(39, newwdg(41, "sm", 3, new Object[] {new Coord(-1, -1)}, "Eat"));
+        check(waitFor(() -> menus.contains("Eat"), 2000), "the next menu shows as usual");
         texturedMap(dir, s);
 
         System.out.println("G8. logging out");
-        f.rel(35, wdgmsg(3, "err", "You are too tired."));
+        f.rel(40, wdgmsg(3, "err", "You are too tired."));
         check(waitFor(() -> said.contains("You are too tired."), 2000), "an error message shown");
         c.logout();
         check(waitFor(() -> !f.of(Session.MSG_CLOSE).isEmpty(), 3000), "the server is told");

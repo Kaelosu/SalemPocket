@@ -87,6 +87,22 @@ public final class Scene3 {
         return new float[] {(c[0] / c[3] + 1) / 2 * w, (1 - c[1] / c[3]) / 2 * h, c[2] / c[3]};
     }
 
+    /**
+     * A direction on the screen (pixels: right, down) as a direction on the ground (game units), for the joystick:
+     * pushing up walks away from the camera, whichever way it's turned.
+     */
+    public double[] screenToGround(float sdx, float sdy) {
+        float z = height(cx, cy);
+        float[] o = toScreen(cx, cy, z), ex = toScreen(cx + 10, cy, z), ey = toScreen(cx, cy + 10, z);
+        double ax = ex[0] - o[0], ay = ex[1] - o[1], bx = ey[0] - o[0], by = ey[1] - o[1];
+        double det = ax * by - bx * ay;
+        if (Math.abs(det) < 1e-9)
+            return new double[] {sdx, sdy};
+        /* solve u * (ax, ay) + v * (bx, by) = (sdx, sdy) */
+        double u = (sdx * by - bx * sdy) / det, v = (ax * sdy - sdx * ay) / det;
+        return new double[] {u, v};
+    }
+
     /** The line of sight through a screen point: a start and a direction, in GL space. */
     public float[][] ray(float sx, float sy) {
         float nx = sx / w * 2 - 1, ny = 1 - sy / h * 2;

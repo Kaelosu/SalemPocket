@@ -1,6 +1,5 @@
 package com.salempocket;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -9,21 +8,24 @@ import android.graphics.RectF;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import salempocket.core.Client;
 import salempocket.core.Coord;
 import salempocket.core.Panels;
 
 /**
- * Your things, in a panel over the map: your inventory, each open container (with its stockpiles), and your
- * equipment. Tap an item to pick it up onto your cursor; with something held, tap a square or a slot to put it
- * there; long-press an item for everything else (its own menu, moving it across, using the held item on it).
+ * Your things, made for fingers. A row of tabs: your inventory, every window that's open (your backpack, a chest, a
+ * stack of things, a cart...), and your equipment. Tap an item to select it: a bar of what you can do with it shows
+ * underneath (pick up, its menu, move it across, move all like it, open, drop). Double-tap moves it across at once;
+ * long-press picks it up. With something on your cursor, tap any square or slot to put it there.
  */
 final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
     interface Listener {
@@ -32,76 +34,197 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         void hint(String s);
     }
 
+    /** Equipment slot of the backpack. */
+    static final int BACK = 14;
+
     private final Listener listener;
-    private final LinearLayout body;
-    private final TextView hint;
+    private final LinearLayout tabs, body, actions;
+    private final HorizontalScrollView tabScroll, actionScroll;
+    private final TextView selName;
     private Client client;
     private Panels.View view;
+    /** The open tab: "inv", "equ", or "win:" and a window's id. */
+    String tab = "inv";
+    private int selected = -1;
+    private final List<Integer> knownWindows = new ArrayList<Integer>();
 
     ThingsPanel(Context ctx, Listener l) {
         super(ctx);
         listener = l;
         setOrientation(VERTICAL);
-        setBackground(Ui.box(ctx, Ui.alpha(Ui.PANEL, 245), Ui.LINE, 14));
-        setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 8), Ui.dp(ctx, 12), Ui.dp(ctx, 10));
+        setBackground(Ui.box(ctx, Ui.alpha(Ui.PANEL, 248), Ui.LINE, 16));
+        setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 8), Ui.dp(ctx, 10), Ui.dp(ctx, 8));
+
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.label(ctx, "Your things", 17, Ui.TEXT, true);
-        top.addView(title, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        top.addView(small("Close", v -> listener.closePanel()));
+        tabScroll = new HorizontalScrollView(ctx);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabs = new LinearLayout(ctx);
+        tabs.setOrientation(HORIZONTAL);
+        tabScroll.addView(tabs);
+        top.addView(tabScroll, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        Button close = Ui.button(ctx, "\u2715", false);
+        close.setTextSize(16);
+        close.setPadding(0, 0, 0, 0);
+        close.setOnClickListener(v -> listener.closePanel());
+        LayoutParams cp = new LayoutParams(Ui.dp(ctx, 44), Ui.dp(ctx, 44));
+        cp.setMargins(Ui.dp(ctx, 6), 0, 0, 0);
+        top.addView(close, cp);
         addView(top);
-        hint = Ui.label(ctx, "", 12, Ui.TEXT2, false);
-        hint.setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 6));
-        addView(hint);
+
         ScrollView sc = new ScrollView(ctx);
         body = new LinearLayout(ctx);
         body.setOrientation(VERTICAL);
+        body.setPadding(0, Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6));
         sc.addView(body);
         addView(sc, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+
+        /* the selected item and what to do with it */
+        selName = Ui.label(ctx, "", 13, Ui.TEXT, true);
+        selName.setPadding(Ui.dp(ctx, 2), Ui.dp(ctx, 6), 0, Ui.dp(ctx, 4));
+        selName.setSingleLine(true);
+        addView(selName);
+        actionScroll = new HorizontalScrollView(ctx);
+        actionScroll.setHorizontalScrollBarEnabled(false);
+        actions = new LinearLayout(ctx);
+        actions.setOrientation(HORIZONTAL);
+        actionScroll.addView(actions);
+        addView(actionScroll, new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(ctx, 50)));
+    }
+
+    /** Shows a window's tab (when it has just opened). */
+    void showWindow(int id) {
+        tab = "win:" + id;
+        selected = -1;
     }
 
     void show(Client c, Panels.View v) {
         client = c;
         view = v;
-        Context ctx = getContext();
-        boolean holding = v.hand != null;
-        hint.setText(holding ? "Holding " + Icons.name(c, v.hand) + ": tap a square or a slot to put it there; long-press an item to use it on that."
-                             : "Tap an item to pick it up; long-press it for its menu and more.");
-        body.removeAllViews();
-        if (v.inventory != null) {
-            section("Inventory", null);
-            grid(v.inventory, holding);
-        } else {
-            body.addView(Ui.label(ctx, "Your inventory hasn't arrived yet.", 13, Ui.TEXT2, false));
+        /* windows that have just opened get their tab shown */
+        for (Panels.Win w : v.windows)
+            if (!knownWindows.contains(w.id)) {
+                knownWindows.add(w.id);
+                tab = "win:" + w.id;
+                selected = -1;
+            }
+        List<Integer> open = new ArrayList<Integer>();
+        for (Panels.Win w : v.windows)
+            open.add(w.id);
+        knownWindows.retainAll(open);
+        if (tab.startsWith("win:") && !open.contains(Integer.parseInt(tab.substring(4))))
+            tab = "inv";
+        if (find(selected) == null)
+            selected = -1;
+        tabs();
+        body();
+        actions();
+    }
+
+    /* ---------------------------------------------------------------- tabs */
+
+    private void tabs() {
+        tabs.removeAllViews();
+        tab("inv", "Inventory" + count(view.inventory));
+        for (Panels.Win w : view.windows) {
+            int n = 0;
+            for (Panels.Inv i : w.invs)
+                n += i.items.size();
+            tab("win:" + w.id, caption(w) + (w.invs.isEmpty() ? "" : " (" + n + ")"));
         }
-        for (final Panels.Win w : v.windows) {
-            section(w.caption == null ? "Container" : w.caption, w.id >= 0 ? w : null);
+        if (view.hasEquipment)
+            tab("equ", "Equipment");
+    }
+
+    private static String count(Panels.Inv i) {
+        return i == null ? "" : " (" + i.items.size() + ")";
+    }
+
+    static String caption(Panels.Win w) {
+        return w.caption == null || w.caption.isEmpty() ? "Container" : w.caption;
+    }
+
+    private void tab(final String key, String label) {
+        boolean on = key.equals(tab);
+        Button b = Ui.button(getContext(), label, on);
+        b.setTextSize(13);
+        b.setPadding(Ui.dp(getContext(), 12), 0, Ui.dp(getContext(), 12), 0);
+        b.setOnClickListener(v -> {
+            tab = key;
+            selected = -1;
+            show(client, view);
+        });
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 40));
+        lp.setMargins(0, 0, Ui.dp(getContext(), 6), 0);
+        tabs.addView(b, lp);
+    }
+
+    /* ---------------------------------------------------------------- the open tab */
+
+    private void body() {
+        body.removeAllViews();
+        Context ctx = getContext();
+        boolean holding = view.hand != null;
+        if (tab.equals("inv")) {
+            if (view.inventory == null) {
+                body.addView(Ui.label(ctx, "Your inventory hasn't arrived yet.", 13, Ui.TEXT2, false));
+                return;
+            }
+            grid(view.inventory, holding);
+            LinearLayout row = row();
+            Panels.Item pack = view.equipment.get(BACK);
+            if (pack != null && backpackWindow() == null)
+                row.addView(small("Open backpack", v -> client.open(pack)));
+            if (row.getChildCount() > 0)
+                body.addView(row);
+        } else if (tab.equals("equ")) {
+            equipment(holding);
+        } else {
+            Panels.Win w = window(Integer.parseInt(tab.substring(4)));
+            if (w == null)
+                return;
             for (Panels.Inv inv : w.invs)
                 grid(inv, holding);
             for (Panels.Bin b : w.bins)
                 bin(b, holding);
+            LinearLayout row = row();
+            if (!w.invs.isEmpty())
+                row.addView(small("Take everything", v -> {
+                    for (Panels.Inv i : w.invs)
+                        client.transferAll(i.id);
+                }));
+            if (w.id >= 0)
+                row.addView(small("Close", v -> client.close(w)));
+            body.addView(row);
         }
-        if (v.hasEquipment)
-            equipment(v, holding);
     }
 
-    private void section(String name, final Panels.Win closeable) {
-        Context ctx = getContext();
-        LinearLayout row = new LinearLayout(ctx);
-        row.setOrientation(HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(ctx, 10), 0, Ui.dp(ctx, 4));
-        TextView t = Ui.label(ctx, name, 14, Ui.ACCENT, true);
-        row.addView(t, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        if (closeable != null)
-            row.addView(small("Close", x -> client.close(closeable)));
-        body.addView(row);
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(getContext());
+        r.setOrientation(HORIZONTAL);
+        r.setPadding(0, Ui.dp(getContext(), 8), 0, 0);
+        return r;
+    }
+
+    private Panels.Win window(int id) {
+        for (Panels.Win w : view.windows)
+            if (w.id == id)
+                return w;
+        return null;
+    }
+
+    private Panels.Win backpackWindow() {
+        for (Panels.Win w : view.windows)
+            if (w.caption != null && w.caption.toLowerCase(Locale.ROOT).contains("pack"))
+                return w;
+        return null;
     }
 
     private void grid(Panels.Inv inv, boolean holding) {
         ItemGrid g = new ItemGrid(getContext(), this);
         g.set(client, inv, holding);
+        g.selected = selected;
         body.addView(g, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     }
 
@@ -110,8 +233,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4));
-        row.addView(new Pic(ctx, Icons.of(b.res)), new LayoutParams(Ui.dp(ctx, 36), Ui.dp(ctx, 36)));
+        row.setPadding(0, Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6));
+        row.addView(new Pic(ctx, Icons.of(b.res)), new LayoutParams(Ui.dp(ctx, 40), Ui.dp(ctx, 40)));
         TextView t = Ui.label(ctx, Icons.name(b.res) + "\n" + b.rem + " / " + b.av + " / " + b.bi, 13, Ui.TEXT, false);
         t.setPadding(Ui.dp(ctx, 8), 0, Ui.dp(ctx, 4), 0);
         row.addView(t, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
@@ -129,17 +252,16 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
     private Button small(String s, View.OnClickListener l) {
         Button b = Ui.button(getContext(), s, false);
         b.setTextSize(13);
-        b.setPadding(Ui.dp(getContext(), 10), 0, Ui.dp(getContext(), 10), 0);
+        b.setPadding(Ui.dp(getContext(), 12), 0, Ui.dp(getContext(), 12), 0);
         b.setOnClickListener(l);
-        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 36));
-        lp.setMargins(Ui.dp(getContext(), 4), 0, 0, 0);
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 42));
+        lp.setMargins(0, 0, Ui.dp(getContext(), 6), 0);
         b.setLayoutParams(lp);
         return b;
     }
 
-    private void equipment(Panels.View v, boolean holding) {
+    private void equipment(boolean holding) {
         Context ctx = getContext();
-        section("Equipment", null);
         List<Integer> slots = new ArrayList<Integer>();
         for (int i = 0; i < 16; i++)
             if (Panels.SLOTS[i] != null)
@@ -148,13 +270,13 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(HORIZONTAL);
             for (int k = i; k < Math.min(i + 2, slots.size()); k++)
-                row.addView(slot(slots.get(k), v.equipment.get(slots.get(k)), holding), new LayoutParams(0, Ui.dp(ctx, 48), 1));
+                row.addView(slot(slots.get(k), view.equipment.get(slots.get(k)), holding), new LayoutParams(0, Ui.dp(ctx, 56), 1));
             body.addView(row);
         }
         if (holding) {
-            Button any = Ui.button(ctx, "Equip what you're holding", true);
+            Button any = Ui.button(ctx, "Wear what you're holding", true);
             any.setOnClickListener(x -> client.equip(-1));
-            LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(ctx, 44));
+            LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(ctx, 46));
             lp.setMargins(0, Ui.dp(ctx, 8), 0, 0);
             body.addView(any, lp);
         }
@@ -166,28 +288,115 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         cell.setOrientation(HORIZONTAL);
         cell.setGravity(Gravity.CENTER_VERTICAL);
         cell.setPadding(Ui.dp(ctx, 4), Ui.dp(ctx, 2), Ui.dp(ctx, 4), Ui.dp(ctx, 2));
-        cell.setBackground(Ui.box(ctx, Ui.FIELD, holding ? Ui.alpha(Ui.ACCENT, 90) : Ui.LINE, 6));
-        cell.addView(new Pic(ctx, it == null ? null : Icons.of(client, it.resId)), new LayoutParams(Ui.dp(ctx, 36), Ui.dp(ctx, 36)));
+        boolean sel = it != null && it.id == selected;
+        cell.setBackground(Ui.box(ctx, sel ? Ui.alpha(Ui.ACCENT, 70) : Ui.FIELD, sel ? Ui.ACCENT : holding ? Ui.alpha(Ui.ACCENT, 90) : Ui.LINE, 6));
+        cell.addView(new Pic(ctx, it == null ? null : Icons.of(client, it.resId)), new LayoutParams(Ui.dp(ctx, 42), Ui.dp(ctx, 42)));
         TextView t = Ui.label(ctx, Panels.slotName(n) + "\n" + (it == null ? "\u2014" : Icons.name(client, it)), 11, it == null ? Ui.TEXT2 : Ui.TEXT, false);
         t.setPadding(Ui.dp(ctx, 6), 0, 0, 0);
-        t.setSingleLine(false);
         t.setMaxLines(2);
         cell.addView(t, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         cell.setOnClickListener(x -> {
             if (view != null && view.hand != null)
                 client.equip(n);
             else if (it != null)
-                client.take(it);
+                select(it);
         });
         if (it != null)
             cell.setOnLongClickListener(x -> {
-                actions(it);
+                client.take(it);
                 return true;
             });
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setPadding(Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2));
         wrap.addView(cell, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         return wrap;
+    }
+
+    /* ---------------------------------------------------------------- selecting and acting */
+
+    private void select(Panels.Item it) {
+        selected = selected == it.id ? -1 : it.id;
+        show(client, view);
+    }
+
+    /** The selected item as it is now, or null. */
+    private Panels.Item find(int id) {
+        if (id < 0 || view == null)
+            return null;
+        List<Panels.Inv> invs = new ArrayList<Panels.Inv>();
+        if (view.inventory != null)
+            invs.add(view.inventory);
+        for (Panels.Win w : view.windows)
+            invs.addAll(w.invs);
+        for (Panels.Inv i : invs)
+            for (Panels.Item it : i.items)
+                if (it.id == id)
+                    return it;
+        for (Panels.Item it : view.equipment.values())
+            if (it.id == id)
+                return it;
+        return null;
+    }
+
+    /** Whether something looks like it opens into a window of its own (a stack, a sack, a basket). */
+    static boolean opens(String name, String res) {
+        String s = ((name == null ? "" : name) + " " + (res == null ? "" : res)).toLowerCase(Locale.ROOT);
+        for (String w : new String[] {"stack", "bundle", "sack", "basket", "pack", "box", "bag", "pouch", "chest", "bucket", "creel"})
+            if (s.contains(w))
+                return true;
+        return false;
+    }
+
+    private void actions() {
+        actions.removeAllViews();
+        final Panels.Item it = find(selected);
+        boolean holding = view.hand != null;
+        if (it == null) {
+            selName.setText(holding ? "Holding " + Icons.name(client, view.hand) + ": tap a square or slot to put it there."
+                                    : "Tap an item to see what you can do with it. Double-tap moves it across; hold it to pick it up.");
+            selName.setTextColor(Ui.TEXT2);
+            selName.setTypeface(android.graphics.Typeface.DEFAULT);
+            return;
+        }
+        String name = Icons.name(client, it);
+        StringBuilder t = new StringBuilder(name);
+        if (it.num >= 0)
+            t.append(" \u00d7 ").append(it.num);
+        for (String i : it.info)
+            t.append(" \u00b7 ").append(i);
+        selName.setText(t.toString());
+        selName.setTextColor(Ui.TEXT);
+        selName.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        boolean inContainer = !tab.equals("inv") && !tab.equals("equ");
+        boolean anyOther = !view.windows.isEmpty() || it.eq != null;
+        if (holding)
+            act("Use " + Icons.name(client, view.hand) + " on it", true, () -> client.useHeldOn(it));
+        if (opens(name, client.world.resName(it.resId)))
+            act("Open", !holding, () -> client.open(it));
+        if (anyOther)
+            act(it.eq != null ? "Take off" : inContainer ? "Take" : "Move across", !holding && !opens(name, null), () -> client.transfer(it));
+        if (anyOther && it.eq == null)
+            act(inContainer ? "Take all like this" : "Move all like this", false, () -> client.transferAllLike(it));
+        if (!holding)
+            act("Pick up", false, () -> client.take(it));
+        act("Menu", false, () -> client.itemMenu(it));
+        if (it.eq == null) {
+            act("Drop", false, () -> client.drop(it));
+            act("Drop all like this", false, () -> client.dropAllLike(it));
+        }
+    }
+
+    private void act(String label, boolean primary, final Runnable r) {
+        Button b = Ui.button(getContext(), label, primary);
+        b.setTextSize(13);
+        b.setPadding(Ui.dp(getContext(), 14), 0, Ui.dp(getContext(), 14), 0);
+        b.setOnClickListener(v -> {
+            r.run();
+            selected = -1;
+        });
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(getContext(), 46));
+        lp.setMargins(0, Ui.dp(getContext(), 2), Ui.dp(getContext(), 6), 0);
+        actions.addView(b, lp);
     }
 
     /* ---------------------------------------------------------------- the squares */
@@ -199,43 +408,32 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         if (view.hand != null)
             client.place(inv.id, square);
         else if (item != null)
-            client.take(item);
+            select(item);
+        else if (selected >= 0) {
+            selected = -1;
+            show(client, view);
+        }
     }
 
     @Override
     public void held(Panels.Inv inv, Panels.Item item) {
-        actions(item);
+        if (client == null || view == null)
+            return;
+        if (view.hand != null)
+            client.useHeldOn(item);
+        else
+            client.take(item);
     }
 
-    /** Everything you can do with an item, in a list. */
-    private void actions(final Panels.Item it) {
-        if (client == null)
+    @Override
+    public void doubled(Panels.Inv inv, Panels.Item item) {
+        if (client == null || view == null)
             return;
-        final List<String> labels = new ArrayList<String>();
-        final List<Runnable> acts = new ArrayList<Runnable>();
-        labels.add("Its menu (eat, open, split\u2026)");
-        acts.add(() -> client.itemMenu(it));
-        if (view != null && view.hand != null) {
-            labels.add("Use " + Icons.name(client, view.hand) + " on it");
-            acts.add(() -> client.useHeldOn(it));
-        } else {
-            labels.add("Pick it up");
-            acts.add(() -> client.take(it));
-        }
-        if (view != null && !view.windows.isEmpty() || it.eq != null) {
-            labels.add(it.eq != null ? "Take it off, into your inventory" : "Move it across (inventory \u21c4 container)");
-            acts.add(() -> client.transfer(it));
-        }
-        StringBuilder title = new StringBuilder(Icons.name(client, it));
-        if (it.num >= 0)
-            title.append(" \u00d7 ").append(it.num);
-        String info = it.info.isEmpty() ? null : String.join("\n", it.info);
-        AlertDialog.Builder b = new AlertDialog.Builder(getContext()).setTitle(title.toString());
-        if (info != null)
-            listener.hint(info.replace('\n', ' '));
-        b.setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run());
-        b.setNegativeButton("Cancel", null);
-        b.show();
+        if (opens(Icons.name(client, item), client.world.resName(item.resId)) && view.hand == null)
+            client.open(item);
+        else
+            client.transfer(item);
+        selected = -1;
     }
 
     /** A small picture (an item's), or an empty square. */

@@ -186,6 +186,55 @@ public final class Client implements Session.Listener {
         session.wdgmsg(mapview, "click", new Coord(0, 0), to, 1, 0);
     }
 
+    /** Walks a distance in a direction (game units; the direction need not be of length one), as a joystick does. */
+    public synchronized void walkToward(double dx, double dy, double dist) {
+        Coord at = where();
+        double l = Math.hypot(dx, dy);
+        if (at == null || l < 1e-6)
+            return;
+        walk(new Coord((int) Math.round(at.x + dx / l * dist), (int) Math.round(at.y + dy / l * dist)));
+    }
+
+    /** Stops walking: a click where you stand. */
+    public synchronized void stop() {
+        Coord at = where();
+        if (at != null)
+            walk(at);
+    }
+
+    /** Resource names of things that aren't for using (effects, footprints...). */
+    static boolean usable(String res) {
+        if (res == null)
+            return false;
+        return !res.startsWith("gfx/fx/") && !res.contains("/fx/") && !res.startsWith("gfx/tiles/") && !res.contains("footprint")
+               && !res.contains("/trail") && !res.endsWith("/sparkle");
+    }
+
+    /**
+     * The things near you you could use, nearest first: within `radius` game units, not you, with a look the game
+     * has told us. For the one-tap "use the nearest thing" button.
+     */
+    public List<World.Gob> nearby(double radius) {
+        Coord me = where();
+        List<World.Gob> l = new ArrayList<World.Gob>();
+        if (me == null)
+            return l;
+        final long now = System.currentTimeMillis();
+        final double mx = me.x, my = me.y;
+        for (World.Gob g : world.gobs()) {
+            if (g.id == player || !usable(world.resName(g.resId)))
+                continue;
+            double[] p = g.pos(now);
+            if (Math.hypot(p[0] - mx, p[1] - my) <= radius)
+                l.add(g);
+        }
+        java.util.Collections.sort(l, (a, b) -> {
+            double[] pa = a.pos(now), pb = b.pos(now);
+            return Double.compare(Math.hypot(pa[0] - mx, pa[1] - my), Math.hypot(pb[0] - mx, pb[1] - my));
+        });
+        return l;
+    }
+
     /** Right-clicks an object (interact: open, pick, talk...), as the desktop client does. */
     public synchronized void interact(World.Gob g) {
         if (mapview < 0)
@@ -219,6 +268,86 @@ public final class Client implements Session.Listener {
             return;
         session.wdgmsg(m.id, "cl", -1);
         panels.menu = null;
+    }
+
+    /* ---------------------------------------------------------------- menus answered for you */
+
+    private String[] autoWords;
+    private long autoUntil;
+
+    /**
+     * The next right-click menu that opens within a few seconds is answered for you with the first option that
+     * contains one of these words (case ignored): for one-tap buttons like "Open backpack". If none matches, the menu
+     * is shown as usual.
+     */
+    public synchronized void answerNextMenu(String... words) {
+        autoWords = words;
+        autoUntil = System.currentTimeMillis() + 4000;
+    }
+
+    private boolean autoChoose(Panels.Menu m) {
+        String[] w = autoWords;
+        if (w == null || m == null || System.currentTimeMillis() > autoUntil)
+            return false;
+        autoWords = null;
+        for (String word : w)
+            for (int i = 0; i < m.options.size(); i++)
+                if (m.options.get(i).toLowerCase(java.util.Locale.ROOT).contains(word.toLowerCase(java.util.Locale.ROOT))) {
+                    trace("menu answered: " + m.options.get(i));
+                    session.wdgmsg(m.id, "cl", i, 0);
+                    panels.menu = null;
+                    return true;
+                }
+        return false;
+    }
+
+    /** Opens something with its menu's "Open" (a backpack you wear, a stack of things, a basket). */
+    public synchronized void open(Panels.Item it) {
+        if (panels.item(it.id) == null)
+            return;
+        answerNextMenu("open", "look");
+        session.wdgmsg(it.id, "iact", new Coord(0, 0));
+    }
+
+    /** Moves every item like this one (same kind) from its inventory to the other place, as ctrl-shift-click does. */
+    public synchronized int transferAllLike(Panels.Item it) {
+        return each(it, "transfer");
+    }
+
+    /** Drops every item like this one on the ground. */
+    public synchronized int dropAllLike(Panels.Item it) {
+        return each(it, "drop");
+    }
+
+    /** Moves everything in an inventory to the other place (out of a container into yours, or the other way). */
+    public synchronized int transferAll(int inv) {
+        Panels.Inv v = panels.inv(inv);
+        if (v == null)
+            return 0;
+        for (Panels.Item i : v.items)
+            session.wdgmsg(i.id, "transfer", new Coord(0, 0));
+        return v.items.size();
+    }
+
+    /** Drops an item on the ground (from an inventory). */
+    public synchronized void drop(Panels.Item it) {
+        if (panels.item(it.id) != null)
+            session.wdgmsg(it.id, "drop", new Coord(0, 0));
+    }
+
+    private int each(Panels.Item it, String what) {
+        int inv = panels.invOf(it.id);
+        Panels.Inv v = panels.inv(inv);
+        Panels.Item me = panels.item(it.id);
+        if (v == null || me == null)
+            return 0;
+        int n = 0;
+        for (Panels.Item i : v.items)
+            if (i.resId == me.resId && (me.name == null || i.name == null || me.name.equals(i.name))) {
+                session.wdgmsg(i.id, what, new Coord(0, 0));
+                n++;
+            }
+        return n;
     }
 
     /** Picks an item up onto your cursor (as a left click on it does); with something held, they swap or stack. */
@@ -344,8 +473,10 @@ public final class Client implements Session.Listener {
         Object[] pw = widgets.get(parent);
         try {
             if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
-                if (t.equals("sm"))
-                    events.menu(panels.menu);
+                if (t.equals("sm")) {
+                    if (!autoChoose(panels.menu))
+                        events.menu(panels.menu);
+                }
                 else
                     events.panels();
                 return;

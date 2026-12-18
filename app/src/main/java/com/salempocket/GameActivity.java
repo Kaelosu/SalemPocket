@@ -38,6 +38,19 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private final Handler tick = new Handler(Looper.getMainLooper());
     private int lastGen = -1;
     private boolean plain;
+    /* moving with the stick, and the nearest thing to use */
+    private Joystick stick;
+    private volatile float stickX, stickY;
+    private volatile boolean stickOn;
+    private long lastWalk;
+    private double lastDirX, lastDirY;
+    private Button use;
+    private TextView useLabel;
+    private World.Gob useTarget;
+    private int useIndex;
+    private final List<View> controls = new java.util.ArrayList<View>();
+    /** How far the "use" button reaches (game units: five tiles). */
+    static final double USE_RANGE = 55;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -59,7 +72,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         showView();
 
         /* the top: what you tapped, or where you're going */
-        status = Ui.label(this, "Tap the ground to walk, tap something to see what it is, long-press it to use it. Drag to turn, pinch to zoom.", 13, Ui.TEXT, false);
+        status = Ui.label(this, "Move with the stick, use things with the round button. Tap the ground to walk there; drag to turn, pinch to zoom.", 13, Ui.TEXT, false);
         status.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 225), Ui.LINE, 10));
         status.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -72,9 +85,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         messages.setBackground(Ui.box(this, Ui.alpha(Ui.BG, 190), 0, 8));
         messages.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         messages.setVisibility(View.GONE);
+        messages.setMaxLines(4);
         FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                                                                    Gravity.BOTTOM);
-        mp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 10), Ui.dp(this, 74));
+        mp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 172), Ui.dp(this, 190));
         root.addView(messages, mp);
 
         /* what's on your cursor, under the status line */
@@ -109,15 +123,14 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         things.setVisibility(View.GONE);
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                    (int) (getResources().getDisplayMetrics().heightPixels * 0.58), Gravity.BOTTOM);
-        tp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 70));
+        tp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
+        things.setElevation(Ui.dp(this, 8));
         root.addView(things, tp);
 
-        /* the buttons */
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER);
-        Button centre = Ui.button(this, "Me", false), in = Ui.button(this, "+", false), out = Ui.button(this, "\u2212", false),
-            bag = Ui.button(this, "Things", true), more = Ui.button(this, "\u22ef", false);
+        /* the small buttons, top right under the status line: zoom, back to the usual view, more */
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        Button in = round("+"), out = round("\u2212"), centre = round("\u25ce"), more = round("\u22ef");
         centre.setOnClickListener(v -> {
             map.follow = true;
             map.invalidate();
@@ -134,23 +147,94 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             if (world3d != null)
                 world3d.zoom(1 / 1.4f);
         });
+        more.setOnClickListener(v -> more());
+        for (Button bt : new Button[] {more, in, out, centre}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
+            lp.setMargins(0, 0, 0, Ui.dp(this, 8));
+            side.addView(bt, lp);
+        }
+        FrameLayout.LayoutParams sdp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.TOP | Gravity.RIGHT);
+        sdp.setMargins(0, Ui.dp(this, 128), Ui.dp(this, 10), 0);
+        root.addView(side, sdp);
+        controls.add(side);
+
+        /* the stick, bottom left */
+        stick = new Joystick(this);
+        stick.listener = new Joystick.Listener() {
+            @Override
+            public void stick(float x, float y) {
+                stickX = x;
+                stickY = y;
+                if (!stickOn) {
+                    stickOn = true;
+                    lastWalk = 0;
+                    tick.post(walker);
+                }
+            }
+
+            @Override
+            public void released() {
+                stickOn = false;
+                Client c = App.get().client;
+                if (c != null && lastWalk != 0)
+                    c.stop();
+            }
+        };
+        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150), Gravity.BOTTOM | Gravity.LEFT);
+        jp.setMargins(Ui.dp(this, 14), 0, 0, Ui.dp(this, 26));
+        root.addView(stick, jp);
+        controls.add(stick);
+
+        /* bottom right: the big "use" button, the bag above it, and what "use" would use */
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER_HORIZONTAL);
+        Button bag = round("\ud83c\udf92");
+        bag.setTextSize(20);
         bag.setOnClickListener(v -> {
             if (things.getVisibility() == View.VISIBLE)
                 closePanel();
             else
                 openPanel();
         });
-        more.setOnClickListener(v -> more());
-        for (Button bt : new Button[] {centre, in, out, bag, more}) {
-            bt.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 48));
-            lp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
-            bar.addView(bt, lp);
-        }
-        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                   Gravity.BOTTOM);
-        bp.setMargins(0, 0, 0, Ui.dp(this, 14));
-        root.addView(bar, bp);
+        LinearLayout.LayoutParams bgp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56));
+        bgp.setMargins(0, 0, 0, Ui.dp(this, 12));
+        right.addView(bag, bgp);
+        useLabel = Ui.label(this, "", 12, Ui.TEXT, true);
+        useLabel.setBackground(Ui.box(this, Ui.alpha(Ui.BG, 200), 0, 8));
+        useLabel.setPadding(Ui.dp(this, 8), Ui.dp(this, 3), Ui.dp(this, 8), Ui.dp(this, 3));
+        useLabel.setSingleLine(true);
+        useLabel.setMaxWidth(Ui.dp(this, 150));
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ulp.setMargins(0, 0, 0, Ui.dp(this, 6));
+        right.addView(useLabel, ulp);
+        use = new Button(this);
+        use.setText("Use");
+        use.setAllCaps(false);
+        use.setTextSize(17);
+        use.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        use.setTextColor(Ui.ON_ACCENT);
+        android.graphics.drawable.GradientDrawable ub = new android.graphics.drawable.GradientDrawable();
+        ub.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        ub.setColor(Ui.ACCENT);
+        use.setBackground(ub);
+        use.setStateListAnimator(null);
+        use.setMinWidth(0);
+        use.setMinimumWidth(0);
+        use.setMinHeight(0);
+        use.setMinimumHeight(0);
+        use.setOnClickListener(v -> useNearest());
+        use.setOnLongClickListener(v -> {
+            useIndex++;
+            pickTarget();
+            return true;
+        });
+        right.addView(use, new LinearLayout.LayoutParams(Ui.dp(this, 84), Ui.dp(this, 84)));
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(Ui.dp(this, 160), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT);
+        rp.setMargins(0, 0, Ui.dp(this, 6), Ui.dp(this, 30));
+        root.addView(right, rp);
+        controls.add(right);
         setContentView(root);
     }
 
@@ -174,12 +258,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         panels();
         menu(c.menu());
         tick.post(poll);
+        tick.post(targeter);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         tick.removeCallbacks(poll);
+        tick.removeCallbacks(targeter);
+        stickOn = false;
         if (world3d != null)
             world3d.onPause();
     }
@@ -205,6 +292,113 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
     };
 
+    /** A round button for the side column. */
+    private Button round(String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(18);
+        b.setTextColor(Ui.TEXT);
+        b.setPadding(0, 0, 0, 0);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setColor(Ui.alpha(Ui.PANEL, 220));
+        d.setStroke(Ui.dp(this, 1), Ui.LINE);
+        b.setBackground(d);
+        b.setStateListAnimator(null);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        return b;
+    }
+
+    /* ---------------------------------------------------------------- the stick */
+
+    /** While the stick is held: walks the way it points, a few tiles ahead, again as you go or turn it. */
+    private final Runnable walker = new Runnable() {
+        @Override
+        public void run() {
+            if (!stickOn)
+                return;
+            Client c = App.get().client;
+            float x = stickX, y = stickY;
+            double mag = Math.min(1, Math.hypot(x, y));
+            if (c != null && mag > 0.2) {
+                double[] d;
+                if (world3d != null && !flat)
+                    d = world3d.scene.screenToGround(x, y);
+                else
+                    d = new double[] {x, y};
+                double l = Math.hypot(d[0], d[1]);
+                if (l > 1e-6) {
+                    double dx = d[0] / l, dy = d[1] / l;
+                    long now = System.currentTimeMillis();
+                    double turn = dx * lastDirX + dy * lastDirY;
+                    if (now - lastWalk > 450 || turn < 0.96) {
+                        /* 3 to 8 tiles ahead, by how far the stick is pushed */
+                        c.walkToward(dx, dy, 33 + 55 * mag);
+                        lastWalk = now;
+                        lastDirX = dx;
+                        lastDirY = dy;
+                    }
+                }
+            }
+            tick.postDelayed(this, 100);
+        }
+    };
+
+    /* ---------------------------------------------------------------- the use button */
+
+    /** Works out what the use button would use: the nearest thing (or the next ones, after a long press). */
+    private void pickTarget() {
+        Client c = App.get().client;
+        List<World.Gob> near = c == null ? java.util.Collections.<World.Gob>emptyList() : c.nearby(USE_RANGE);
+        if (near.isEmpty()) {
+            useTarget = null;
+            useIndex = 0;
+        } else {
+            useTarget = near.get(useIndex % near.size());
+        }
+        long id = useTarget == null ? -1 : useTarget.id;
+        map.selected = id;
+        if (world3d != null)
+            world3d.selected = id;
+        if (useTarget == null) {
+            useLabel.setText("Nothing near");
+            use.setAlpha(0.5f);
+        } else {
+            String n = useTarget.buddy != null ? useTarget.buddy : Icons.pretty(c.world.resName(useTarget.resId));
+            useLabel.setText((near.size() > 1 ? (useIndex % near.size() + 1) + "/" + near.size() + " " : "") + n);
+            use.setAlpha(1f);
+        }
+    }
+
+    private void useNearest() {
+        Client c = App.get().client;
+        if (c == null)
+            return;
+        pickTarget();
+        World.Gob g = useTarget;
+        if (g == null) {
+            add("Nothing to use nearby.");
+            return;
+        }
+        if (c.panels().hand != null)
+            c.useHeldOn(g);
+        else
+            c.interact(g);
+    }
+
+    private final Runnable targeter = new Runnable() {
+        @Override
+        public void run() {
+            if (things.getVisibility() != View.VISIBLE)
+                pickTarget();
+            tick.postDelayed(this, 500);
+        }
+    };
+
     private Button smallButton(String s, View.OnClickListener l) {
         Button b = Ui.button(this, s, false);
         b.setTextSize(13);
@@ -219,12 +413,16 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private void openPanel() {
         things.setVisibility(View.VISIBLE);
         messages.setVisibility(View.GONE);
+        for (View v : controls)
+            v.setVisibility(View.GONE);
         panels();
     }
 
     @Override
     public void closePanel() {
         things.setVisibility(View.GONE);
+        for (View v : controls)
+            v.setVisibility(View.VISIBLE);
         if (!lines.isEmpty())
             messages.setVisibility(View.VISIBLE);
     }
@@ -352,9 +550,30 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         } else {
             handBar.setVisibility(View.GONE);
         }
+        /* a container, backpack or stack that has just opened: show it */
+        boolean fresh = false;
+        java.util.Set<Integer> now = new java.util.HashSet<Integer>();
+        for (Panels.Win w : v.windows) {
+            now.add(w.id);
+            if (!seenWindows.contains(w.id) && !w.invs.isEmpty() || !seenWindows.contains(w.id) && !w.bins.isEmpty())
+                fresh = true;
+        }
+        seenWindows.retainAll(now);
+        seenWindows.addAll(now);
+        if (!panelsSeen) {
+            panelsSeen = true; /* what was open before this screen came up doesn't pop up */
+            fresh = false;
+        }
+        if (fresh && things.getVisibility() != View.VISIBLE) {
+            openPanel();
+            return;
+        }
         if (things.getVisibility() == View.VISIBLE)
             things.show(c, v);
     }
+
+    private final java.util.Set<Integer> seenWindows = new java.util.HashSet<Integer>();
+    private boolean panelsSeen;
 
     /** The game's right-click menu, as a list to tap. */
     @Override

@@ -318,6 +318,12 @@ public class Test3D {
         float[] e3 = s.toScreen(400, 330, s.height(300, 330) + 15);
         check(Math.abs((e3[0] - 360) / (e[0] - 360) - 2) < 0.01, "zooming in twice as close doubles distances");
         s.field = (float) (100 * Math.sqrt(2));
+        s.updateCamera();
+        double[] upDir = s.screenToGround(0, -1);
+        check(upDir[0] < 0 && upDir[1] < 0 && Math.abs(Math.abs(upDir[0]) - Math.abs(upDir[1])) < 0.05 * Math.abs(upDir[0]),
+              "the stick pushed up walks away from the camera (north-west in the usual view): " + Arrays.toString(upDir));
+        double[] rightDir = s.screenToGround(1, 0);
+        check(rightDir[0] > 0 && rightDir[1] < 0, "pushed right: north-east");
 
         System.out.println("D3. a scene: ground, made-up cubes, and the game's own models if given");
         CoreTest.served.put("test/cube", cubeRes(10, 0xffc04030));
