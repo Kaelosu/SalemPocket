@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- to install new builds from GitHub itself (Android still asks you to confirm each one) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
     <application
@@ -26,5 +28,6 @@
             android:name=".GameActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
     </application>
 </manifest>

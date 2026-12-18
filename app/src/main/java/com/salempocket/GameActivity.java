@@ -579,7 +579,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 next = rates[(i + 1) % rates.length];
         final int nextRate = next;
         String fpsItem = "3D: " + cur + " frames a second (tap for " + next + (next < cur ? ", cooler)" : ", smoother)");
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, "Check for a new build", "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -593,6 +593,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 getSharedPreferences("view", MODE_PRIVATE).edit().putInt("fps", nextRate).apply();
                 if (world3d != null)
                     world3d.renderer.fps = nextRate;
+            } else if (w == 4) {
+                Updater.check(this, false);
             } else {
                 confirmLogout();
             }

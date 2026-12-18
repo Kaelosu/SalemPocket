@@ -33,6 +33,8 @@ public class LoginActivity extends Activity implements Client.Events {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        /* a newer build on GitHub? offer it */
+        Updater.check(this, true);
         prefs = getSharedPreferences("login", MODE_PRIVATE);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
