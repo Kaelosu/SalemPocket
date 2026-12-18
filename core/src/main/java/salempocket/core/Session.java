@@ -333,6 +333,9 @@ public final class Session {
             case Msg.RMSG_CATTR:
                 world.cattr(m);
                 break;
+            case Msg.RMSG_BUFF:
+                world.buff(m);
+                break;
             default:
                 /* time, buffs, sounds, music, party, character attributes, menus: not used here */
                 break;

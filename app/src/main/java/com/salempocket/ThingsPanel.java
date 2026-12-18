@@ -146,7 +146,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
 
     /** A window that only asks something (text and buttons): shown as a dialog, not a tab. */
     static boolean question(Panels.Win w) {
-        return w.invs.isEmpty() && w.bins.isEmpty() && !w.buttons.isEmpty();
+        return w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.buttons.isEmpty();
     }
 
     private static String count(Panels.Inv i) {
@@ -201,6 +201,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 grid(inv, holding);
             for (Panels.Bin b : w.bins)
                 bin(b, holding);
+            if (!w.shops.isEmpty())
+                shops(w, holding);
             for (Panels.Label l : w.labels)
                 if (l.text != null && !l.text.isEmpty())
                     body.addView(Ui.label(ctx, l.text, 13, Ui.TEXT, false));
@@ -217,6 +219,46 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             if (w.id >= 0)
                 row.addView(small("Close", v -> client.close(w)));
             body.addView(row);
+        }
+    }
+
+    /** A stall's goods, a row each: the picture, name, price and stock, and what you can do. */
+    private void shops(Panels.Win w, boolean holding) {
+        Context ctx = getContext();
+        String lastKind = null;
+        for (final Panels.Shop sh : w.shops) {
+            if (!sh.kind.equals(lastKind)) {
+                lastKind = sh.kind;
+                body.addView(Ui.label(ctx, sh.kind.equals("sell") ? "Buys from you" : sh.kind.equals("buy") ? "For sale" : "Stall", 12, Ui.TEXT2, true));
+            }
+            LinearLayout r = new LinearLayout(ctx);
+            r.setOrientation(HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, Ui.dp(ctx, 3), 0, Ui.dp(ctx, 3));
+            r.addView(new Pic(ctx, sh.resId >= 0 ? Icons.of(client, sh.resId) : null), new LayoutParams(Ui.dp(ctx, 40), Ui.dp(ctx, 40)));
+            String name = sh.name != null ? sh.name : sh.resId >= 0 ? Icons.pretty(client.world.resName(sh.resId)) : "(empty)";
+            StringBuilder t = new StringBuilder(name);
+            if (sh.purity >= 0)
+                t.append(" \u00b7 ").append(ItemGrid.purity(sh.purity));
+            t.append('\n');
+            if (sh.price > 0)
+                t.append(sh.per > 1 ? sh.per + " for " : "").append(sh.price).append(" silver");
+            else if (sh.kind.equals("stall"))
+                t.append("no price set");
+            if (sh.count >= 0)
+                t.append(" \u00b7 ").append(sh.count).append(" left");
+            TextView tv = Ui.label(ctx, t.toString(), 13, Ui.TEXT, false);
+            tv.setPadding(Ui.dp(ctx, 8), 0, Ui.dp(ctx, 4), 0);
+            r.addView(tv, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+            if (sh.kind.equals("buy") || (sh.kind.equals("stall") && sh.price > 0 && sh.resId >= 0))
+                r.addView(small("Buy", v -> client.buy(sh)));
+            if (sh.kind.equals("stall")) {
+                if (holding)
+                    r.addView(small("Put in", v -> client.shopPut(sh)));
+                else if (sh.resId >= 0)
+                    r.addView(small("Take", v -> client.shopTake(sh)));
+            }
+            body.addView(r);
         }
     }
 

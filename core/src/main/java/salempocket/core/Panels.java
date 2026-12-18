@@ -113,6 +113,7 @@ public final class Panels {
         /** Its buttons (a question's answers: "Yes", "Travel", "Cancel"...), and the lines of text in it. */
         public final List<Button> buttons = new ArrayList<Button>();
         public final List<Label> labels = new ArrayList<Label>();
+        public final List<Shop> shops = new ArrayList<Shop>();
         /** Whether it was made just to hold a stack's or a bag's things (no window of its own in the game). */
         public boolean loose;
 
@@ -129,6 +130,40 @@ public final class Panels {
         Button(int id, String text) {
             this.id = id;
             this.text = text;
+        }
+    }
+
+    /**
+     * Goods in a stall: an NPC's ("ui/shopbox": what it sells, for how much, a Buy button), what an NPC buys
+     * ("ui/sellbox": the thing and its price), or a player's stall box ("ui/pshopbox": the goods, price, how many).
+     */
+    public static final class Shop {
+        public final int id;
+        /** "buy" (you can buy it), "sell" (the trader buys this), or "stall" (a player's stall box). */
+        public final String kind;
+        public int resId = -1;
+        /** Price in silver (0 none), for how many (1 usually), and how many there are (-1 unknown). */
+        public int price, per = 1, count = -1;
+        /** The goods' name from their description, or null. */
+        public String name;
+        public List<String> info = Collections.emptyList();
+        public double purity = -1;
+
+        Shop(int id, String kind) {
+            this.id = id;
+            this.kind = kind;
+        }
+
+        Shop copy() {
+            Shop c = new Shop(id, kind);
+            c.resId = resId;
+            c.price = price;
+            c.per = per;
+            c.count = count;
+            c.name = name;
+            c.info = info;
+            c.purity = purity;
+            return c;
         }
     }
 
@@ -192,6 +227,17 @@ public final class Panels {
     private final Map<Integer, Integer> tree = new HashMap<Integer, Integer>();
     private final Map<Integer, Button> buttons = new HashMap<Integer, Button>();
     private final Map<Integer, Label> labels = new HashMap<Integer, Label>();
+    private final Map<Integer, Shop> shops = new HashMap<Integer, Shop>();
+
+    private void describeShop(Shop sh, Object[] tt) {
+        if (tt == null)
+            return;
+        Item tmp = new Item(-1);
+        describe(tmp, tt, names);
+        sh.name = tmp.name;
+        sh.info = tmp.info;
+        sh.purity = tmp.purity;
+    }
     Names names;
 
     /** The window a widget is in (its parent's, its grandparent's...), or null. */
@@ -216,6 +262,37 @@ public final class Panels {
     boolean created(int id, String type, int parent, String parentType, boolean underGameUi, Object[] pargs, Object[] cargs) {
         tree.put(id, parent);
         switch (type) {
+            case "ui/shopbox":
+            case "ui/sellbox":
+            case "ui/pshopbox": {
+                Win w = windowOf(parent);
+                if (w == null) {
+                    /* goods in no window we know: shown as a stall of their own */
+                    w = wins.get(-parent - 100000);
+                    if (w == null) {
+                        w = new Win(-parent - 100000);
+                        w.caption = "Stall";
+                        w.loose = true;
+                        wins.put(w.id, w);
+                    }
+                }
+                Shop sh = new Shop(id, type.equals("ui/shopbox") ? "buy" : type.equals("ui/sellbox") ? "sell" : "stall");
+                sh.resId = cargs.length > 0 ? num(cargs[0]) : -1;
+                if (type.equals("ui/pshopbox")) {
+                    sh.price = cargs.length > 1 ? num(cargs[1]) : 0;
+                    sh.per = cargs.length > 2 ? Math.max(1, num(cargs[2])) : 1;
+                    sh.count = cargs.length > 3 ? num(cargs[3]) : -1;
+                    describeShop(sh, cargs.length > 4 && cargs[4] instanceof Object[] ? (Object[]) cargs[4] : null);
+                } else {
+                    sh.price = cargs.length > 1 ? num(cargs[1]) : 0;
+                    describeShop(sh, cargs.length > 2 && cargs[2] instanceof Object[] ? (Object[]) cargs[2] : null);
+                }
+                shops.put(id, sh);
+                w.shops.add(sh);
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
             case "btn": {
                 Win w = windowOf(parent);
                 if (w == null)
@@ -351,6 +428,33 @@ public final class Panels {
             version++;
             return true;
         }
+        Shop sh = shops.get(id);
+        if (sh != null) {
+            switch (name) {
+                case "res":
+                    sh.resId = args.length > 0 ? num(args[0]) : -1;
+                    if (sh.resId < 0) {
+                        sh.name = null;
+                        sh.info = Collections.emptyList();
+                        sh.purity = -1;
+                    }
+                    break;
+                case "tt":
+                    describeShop(sh, args);
+                    break;
+                case "cost":
+                    sh.price = args.length > 0 ? num(args[0]) : 0;
+                    sh.per = args.length > 1 ? Math.max(1, num(args[1])) : 1;
+                    break;
+                case "n":
+                    sh.count = args.length > 0 ? num(args[0]) : -1;
+                    break;
+                default:
+                    return false;
+            }
+            version++;
+            return true;
+        }
         Label lb = labels.get(id);
         if (lb != null && name.equals("set") && args.length > 0) {
             lb.text = String.valueOf(args[0]);
@@ -393,12 +497,14 @@ public final class Panels {
         boolean was = false;
         Button bt = buttons.remove(id);
         Label lb = labels.remove(id);
-        if (bt != null || lb != null) {
+        Shop shp = shops.remove(id);
+        if (bt != null || lb != null || shp != null) {
             Integer p = parents.remove(id);
             Win w = p == null ? null : wins.get(p);
             if (w != null) {
                 w.buttons.remove(bt);
                 w.labels.remove(lb);
+                w.shops.remove(shp);
             }
             was = true;
         }
@@ -438,6 +544,8 @@ public final class Panels {
         }
         Win w = wins.remove(id);
         if (w != null)
+            was = true;
+        if (wins.remove(-id - 100000) != null)
             was = true;
         if (id == equipory) {
             equipory = -1;
@@ -490,7 +598,8 @@ public final class Panels {
     }
 
     /**
-     * An item's four elements from its description: the part made by "ui/tt/alch" (four numbers, ten-thousandths),
+     * An item's four elements from its description: the part made by "ui/tt/alch2" (four fractions) or "ui/tt/alch"
+     * (four numbers, ten-thousandths),
      * its own or that of what it holds (a bucket's water), as the desktop's WItem finds it. Null if none.
      */
     static double[] alchemy(Object[] tt, Names names, int depth) {
@@ -500,10 +609,15 @@ public final class Panels {
             if (!(o instanceof Object[]))
                 continue;
             Object[] a = (Object[]) o;
-            if (a.length >= 5 && a[0] instanceof Number && "ui/tt/alch".equals(names.name(((Number) a[0]).intValue()))) {
+            String nm = a.length >= 5 && a[0] instanceof Number ? names.name(((Number) a[0]).intValue()) : null;
+            if ("ui/tt/alch".equals(nm) || "ui/tt/alch2".equals(nm)) {
+                /* "alch2" (the live server's) sends fractions (floats); the older "alch" ten-thousandths */
                 double[] r = new double[4];
-                for (int i = 0; i < 4; i++)
-                    r[i] = a[i + 1] instanceof Number ? ((Number) a[i + 1]).doubleValue() / 10000.0 : 0;
+                for (int i = 0; i < 4; i++) {
+                    Object v = a[i + 1];
+                    r[i] = !(v instanceof Number) ? 0 : (v instanceof Float || v instanceof Double) ? ((Number) v).doubleValue()
+                                                                                                   : ((Number) v).doubleValue() / 10000.0;
+                }
                 return r;
             }
         }
@@ -554,7 +668,7 @@ public final class Panels {
         Inv main = mainInv >= 0 ? copy(invs.get(mainInv)) : null;
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
-            if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty())
+            if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
@@ -563,6 +677,8 @@ public final class Panels {
                 c.buttons.add(new Button(b.id, b.text));
             for (Label l : w.labels)
                 c.labels.add(new Label(l.id, l.text));
+            for (Shop x : w.shops)
+                c.shops.add(x.copy());
             for (Inv v : w.invs)
                 c.invs.add(copy(v));
             for (Bin b : w.bins) {

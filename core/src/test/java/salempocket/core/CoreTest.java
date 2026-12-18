@@ -587,6 +587,12 @@ public class CoreTest {
         Panels.Item pure = v10.inventory.at(new Coord(3, 3));
         check(pure != null && Math.abs(pure.purity - 0.7525) < 1e-9 && pure.alchemy[3] == 0.0575, "its purity: 75.25%");
         check(v10.inventory.at(new Coord(1, 0)).purity < 0, "a carrot with no elements has no purity");
+        {
+            Panels.Item a2 = new Panels.Item(99);
+            Panels.describe(a2, new Object[] {new Object[] {30, "Salt"}, new Object[] {41, 0.4125f, 0.2f, 0.1f, 0.05f}},
+                            r -> r == 41 ? "ui/tt/alch2" : null);
+            check(Math.abs(a2.purity - 0.4125) < 1e-6, "the live server's purity (\"alch2\", fractions): " + a2.purity);
+        }
         Panels.Win q = null, loose = null;
         for (Panels.Win w : v10.windows) {
             if (w.id == 61)
@@ -620,6 +626,41 @@ public class CoreTest {
             f.send(mb);
             Thread.sleep(150);
         }
+        System.out.println("G14. stalls, buffs, the feast, walking straight with the stick");
+        f.rel(70, newwdg(70, "wnd", 3, new Object[] {new Coord(50, 50)}, new Coord(300, 200), "Trader"),
+              newwdg(71, "ui/shopbox:2", 70, new Object[] {new Coord(0, 0)}, 21, 15, new Object[] {new Object[] {30, "Carrot"}}),
+              newwdg(72, "ui/sellbox", 70, new Object[] {new Coord(0, 40)}, 20, 4),
+              newwdg(73, "ui/pshopbox", 70, new Object[] {new Coord(0, 80)}, 20, 30, 2, 5),
+              wdgmsg(73, "n", 4),
+              new Msg(Msg.RMSG_BUFF).addstring("set").addint32(7).adduint16(21).addstring("Well fed").addint32(50).addint32(3).addint32(-1)
+                  .addint32(-1).adduint8(1),
+              wdgmsg(3, "gavail", 1), wdgmsg(3, "cravail", 21), wdgmsg(3, "gobble", 1, 1), wdgmsg(3, "gtm", 1000, 2000, 0, 500),
+              wdgmsg(3, "gtypemod", 20, 135), wdgmsg(3, "glvls", 3));
+        /* seq 70-82 */
+        check(waitFor(() -> c.feast().points == 3, 2000), "it all arrived");
+        Panels.Win trader = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 70)
+                trader = w;
+        check(trader != null && trader.shops.size() == 3, "the trader's window has its three boxes");
+        Panels.Shop sb = trader.shops.get(0), sl = trader.shops.get(1), ps = trader.shops.get(2);
+        check(sb.kind.equals("buy") && sb.price == 15 && "Carrot".equals(sb.name) && "gfx/invobjs/carrot".equals(s.world.resName(sb.resId)),
+              "a carrot for sale at 15 silver");
+        check(sl.kind.equals("sell") && sl.price == 4, "the trader buys axes at 4");
+        check(ps.kind.equals("stall") && ps.price == 30 && ps.per == 2 && ps.count == 4, "a player's stall: 2 for 30 silver, 4 left");
+        c.buy(sb);
+        c.shopTake(ps);
+        c.shopPut(ps);
+        List<World.Buff> bl = s.world.buffs();
+        check(bl.size() == 1 && bl.get(0).nmeter == 3 && bl.get(0).ameter == 50 && "Well fed".equals(bl.get(0).tt) && bl.get(0).major, "a buff: well fed, 3");
+        Client.Feast fe = c.feast();
+        check(fe.available && fe.craving == 21 && fe.feasting && fe.levels[1] == 2000 && fe.typeMods.get(0) == 1.35, "the fork, the craving, the feast");
+        c.dwalk(0, -5);
+        c.dwalk(0.01, -5);
+        c.dwalkStop();
+        for (String w : new String[] {"71 buy []", "73 take []", "73 drop []", "3 dwalk [750]", "3 dwalk []"})
+            check(waitFor(() -> f.wdgmsgs().contains(w), 2000), "sent " + w);
+        check(f.wdgmsgs().stream().filter(x -> x.startsWith("3 dwalk [")).count() == 2, "nearly the same way isn't sent again");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

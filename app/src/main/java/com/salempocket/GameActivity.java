@@ -27,6 +27,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private World3D world3d;
     /** The 3D view (the default, like the desktop) or the flat map. */
     private boolean flat;
+    /** The stick walks by clicking ahead of you (the old way) instead of walking straight. */
+    private boolean clickWalk;
     private TextView status, messages;
     private final ArrayDeque<String> lines = new ArrayDeque<String>();
     private ThingsPanel things;
@@ -51,6 +53,41 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private int useIndex;
     private final List<View> controls = new java.util.ArrayList<View>();
     private HumoursView humours;
+    private StatusIcons statusIcons;
+    private TextView feastCard;
+    private int lastBuffs = -1;
+
+    /** The icons beside the humours and the feast card, from the game's latest. */
+    private void refreshIcons() {
+        Client c = App.get().client;
+        if (c == null)
+            return;
+        Client.Feast fe = c.feast();
+        statusIcons.set(c, fe, c.world.buffs());
+        if (fe.feasting) {
+            StringBuilder b = new StringBuilder("Feasting");
+            if (fe.points >= 0)
+                b.append(" \u00b7 ").append(fe.points).append(" gobble points");
+            if (fe.levels != null) {
+                float[][] hv = c.humours();
+                for (int i = 0; i < 4; i++) {
+                    b.append('\n').append(HumoursView.NAMES[i]).append(": ").append(HumoursView.num(fe.levels[i] / 1000f));
+                    if (fe.levelUp == i && System.currentTimeMillis() - fe.levelUpAt < 4000)
+                        b.append("  \u2b06 level up!");
+                }
+            }
+            for (int i = 0; i < fe.typeIds.size(); i++) {
+                int rid = fe.typeIds.get(i)[0];
+                salempocket.core.Res r = Icons.res(c, rid);
+                String n = r != null && r.tooltip != null ? r.tooltip : Icons.pretty(c.world.resName(rid));
+                b.append(i == 0 ? "\n" : "").append('\n').append(n).append(": ").append(Math.round(fe.typeMods.get(i) * 100)).append('%');
+            }
+            feastCard.setText(b.toString());
+            feastCard.setVisibility(View.VISIBLE);
+        } else {
+            feastCard.setVisibility(View.GONE);
+        }
+    }
     private LinearLayout speedBar, craftCard, combatBar, combatButtons;
     private TextView armed, craftText, combatText;
     private LinearLayout craftIn, craftOut;
@@ -71,6 +108,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         map.listener = this;
         root.addView(map);
         flat = getSharedPreferences("view", MODE_PRIVATE).getBoolean("flat", false);
+        clickWalk = getSharedPreferences("view", MODE_PRIVATE).getBoolean("clickWalk", false);
         Client c0 = App.get().client;
         if (c0 != null) {
             world3d = new World3D(this, c0.world);
@@ -206,6 +244,36 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         hup.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
         root.addView(humours, hup);
 
+        /* beside the humours: the feasting fork, what you crave, your buffs */
+        statusIcons = new StatusIcons(this);
+        statusIcons.listener = new StatusIcons.Listener() {
+            @Override
+            public void fork() {
+                Client c = App.get().client;
+                if (c != null)
+                    c.gobble();
+            }
+
+            @Override
+            public void say(String s) {
+                android.widget.Toast.makeText(GameActivity.this, s, android.widget.Toast.LENGTH_SHORT).show();
+            }
+        };
+        statusIcons.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sip = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.TOP | Gravity.LEFT);
+        sip.setMargins(Ui.dp(this, 166), Ui.dp(this, 128), Ui.dp(this, 66), 0);
+        root.addView(statusIcons, sip);
+
+        /* feasting: the gluttony levels, gobble points and the food types' worth, while it lasts */
+        feastCard = Ui.label(this, "", 12, Ui.TEXT, false);
+        feastCard.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 235), 0xffe6c229, 12));
+        feastCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        feastCard.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fcp = new FrameLayout.LayoutParams(Ui.dp(this, 200), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+        fcp.setMargins(0, Ui.dp(this, 184), Ui.dp(this, 10), 0);
+        root.addView(feastCard, fcp);
+
         /* an action waiting for its target */
         armed = Ui.label(this, "", 14, Ui.ON_ACCENT, true);
         armed.setBackground(Ui.box(this, Ui.ACCENT, 0, 22));
@@ -246,7 +314,19 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         combatBar.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 225), 0xfff87171, 12));
         combatBar.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         combatText = Ui.label(this, "", 12, Ui.TEXT, true);
-        combatBar.addView(combatText);
+        LinearLayout ch = new LinearLayout(this);
+        ch.setOrientation(LinearLayout.HORIZONTAL);
+        ch.setGravity(Gravity.CENTER_VERTICAL);
+        ch.addView(combatText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button hideCombat = Ui.button(this, "Hide", false);
+        hideCombat.setTextSize(12);
+        hideCombat.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        hideCombat.setOnClickListener(v -> {
+            combatHidden = true;
+            status();
+        });
+        ch.addView(hideCombat, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 34)));
+        combatBar.addView(ch);
         android.widget.HorizontalScrollView cs = new android.widget.HorizontalScrollView(this);
         cs.setHorizontalScrollBarEnabled(false);
         combatButtons = new LinearLayout(this);
@@ -256,8 +336,29 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         combatBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                                                                     Gravity.BOTTOM);
-        cbp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 230));
+        cbp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 280));
         root.addView(combatBar, cbp);
+        /* the bar hidden: a small button brings it back */
+        combatChip = Ui.button(this, "\u2694", true);
+        combatChip.setOnClickListener(v -> {
+            combatHidden = false;
+            status();
+        });
+        combatChip.setVisibility(View.GONE);
+        FrameLayout.LayoutParams ccp2 = new FrameLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46), Gravity.BOTTOM | Gravity.RIGHT);
+        ccp2.setMargins(0, 0, Ui.dp(this, 10), Ui.dp(this, 300));
+        root.addView(combatChip, ccp2);
+
+        /* favourite actions, always on screen, above the speeds */
+        android.widget.HorizontalScrollView fs = new android.widget.HorizontalScrollView(this);
+        fs.setHorizontalScrollBarEnabled(false);
+        favBar = new LinearLayout(this);
+        favBar.setOrientation(LinearLayout.HORIZONTAL);
+        fs.addView(favBar);
+        FrameLayout.LayoutParams fbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 50), Gravity.BOTTOM | Gravity.LEFT);
+        fbp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 100), Ui.dp(this, 224));
+        root.addView(fs, fbp);
+        controls.add(fs);
 
         /* how fast you go, above the stick */
         speedBar = new LinearLayout(this);
@@ -270,25 +371,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         /* the small buttons, top right under the status line: zoom, back to the usual view, more */
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
-        Button in = round("+"), out = round("\u2212"), centre = round("\u25ce"), more = round("\u22ef");
-        centre.setOnClickListener(v -> {
-            map.follow = true;
-            map.invalidate();
-            if (world3d != null)
-                world3d.resetCamera();
-        });
-        in.setOnClickListener(v -> {
-            map.zoom(1.4);
-            if (world3d != null)
-                world3d.zoom(1.4f);
-        });
-        out.setOnClickListener(v -> {
-            map.zoom(1 / 1.4);
-            if (world3d != null)
-                world3d.zoom(1 / 1.4f);
-        });
+        Button more = round("\u22ef");
         more.setOnClickListener(v -> more());
-        for (Button bt : new Button[] {more, in, out, centre}) {
+        for (Button bt : new Button[] {more}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
             lp.setMargins(0, 0, 0, Ui.dp(this, 8));
             side.addView(bt, lp);
@@ -317,7 +402,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             public void released() {
                 stickOn = false;
                 Client c = App.get().client;
-                if (c != null && walked && c.cursor() == null)
+                if (c != null && !clickWalk)
+                    c.dwalkStop();
+                else if (c != null && walked && c.cursor() == null)
                     c.stop();
                 walked = false;
             }
@@ -405,6 +492,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         panels();
         menu(c.menu());
         status();
+        favourites(true);
         tick.post(poll);
         tick.post(targeter);
     }
@@ -434,7 +522,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             int g = App.get().looks.generation;
             Client c = App.get().client;
             int pv = c == null ? 0 : c.world.paginaeVersion;
+            if (c != null && (c.world.buffVersion != lastBuffs || !c.world.buffs().isEmpty())) {
+                lastBuffs = c.world.buffVersion;
+                refreshIcons(); /* new buffs, and the countdowns running down */
+            }
             if (g != lastGen || pv != lastPag) {
+                favourites(false);
                 lastGen = g;
                 lastPag = pv;
                 panels();
@@ -478,7 +571,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             Client c = App.get().client;
             float x = stickX, y = stickY;
             double mag = Math.min(1, Math.hypot(x, y));
-            if (c != null && mag > 0.2 && c.cursor() != null) {
+            boolean direct = !clickWalk;
+            if (c != null && mag > 0.2 && !direct && c.cursor() != null) {
                 if (System.currentTimeMillis() - lastWalk > 3000) {
                     lastWalk = System.currentTimeMillis();
                     add("Stop the action (the green bar) to walk with the stick.");
@@ -492,17 +586,26 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 double l = Math.hypot(d[0], d[1]);
                 if (l > 1e-6) {
                     double dx = d[0] / l, dy = d[1] / l;
-                    long now = System.currentTimeMillis();
-                    double turn = dx * lastDirX + dy * lastDirY;
-                    if (now - lastWalk > 450 || turn < 0.96) {
-                        /* 3 to 8 tiles ahead, by how far the stick is pushed */
-                        c.walkToward(dx, dy, 33 + 55 * mag);
+                    if (direct) {
+                        /* walking straight, as the desktop's W A S D keys do: works with an attack aimed, too */
+                        c.dwalk(dx, dy);
                         walked = true;
-                        lastWalk = now;
-                        lastDirX = dx;
-                        lastDirY = dy;
+                    } else {
+                        long now = System.currentTimeMillis();
+                        double turn = dx * lastDirX + dy * lastDirY;
+                        if (now - lastWalk > 450 || turn < 0.96) {
+                            /* 3 to 8 tiles ahead, by how far the stick is pushed */
+                            c.walkToward(dx, dy, 33 + 55 * mag);
+                            walked = true;
+                            lastWalk = now;
+                            lastDirX = dx;
+                            lastDirY = dy;
+                        }
                     }
                 }
+            } else if (c != null && direct && walked) {
+                /* the stick back in the middle, still held */
+                c.dwalkStop();
             }
             tick.postDelayed(this, 100);
         }
@@ -612,7 +715,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 next = rates[(i + 1) % rates.length];
         final int nextRate = next;
         String fpsItem = "3D: " + cur + " frames a second (tap for " + next + (next < cur ? ", cooler)" : ", smoother)");
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, "Check for a new build", "Log out"}, (d, w) -> {
+        String stickItem = clickWalk ? "Stick: clicks ahead of you (tap to walk straight)" : "Stick: walks straight (tap to click ahead instead)";
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -627,6 +731,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 if (world3d != null)
                     world3d.renderer.fps = nextRate;
             } else if (w == 4) {
+                clickWalk = !clickWalk;
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("clickWalk", clickWalk).apply();
+            } else if (w == 5) {
                 Updater.check(this, false);
             } else {
                 confirmLogout();
@@ -728,7 +835,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             now.add(w.id);
             if (ThingsPanel.question(w))
                 continue;
-            if (!seenWindows.contains(w.id) && !w.invs.isEmpty() || !seenWindows.contains(w.id) && !w.bins.isEmpty())
+            if (!seenWindows.contains(w.id) && (!w.invs.isEmpty() || !w.bins.isEmpty() || !w.shops.isEmpty()))
                 fresh = true;
         }
         question(c, v);
@@ -853,6 +960,63 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             v.setVisibility(View.VISIBLE);
     }
 
+    private LinearLayout favBar;
+    private String favKey = "";
+
+    /** The favourite actions' buttons: made again when the list changes or their pictures arrive. */
+    private void favourites(boolean force) {
+        Client c = App.get().client;
+        List<String> favs = ActionsPanel.favourites(this);
+        StringBuilder key = new StringBuilder();
+        for (String f : favs) {
+            salempocket.core.Res r = App.get().looks.get(f);
+            key.append(f).append(r == null ? "-" : "+").append('|');
+        }
+        if (!force && key.toString().equals(favKey))
+            return;
+        favKey = key.toString();
+        favBar.removeAllViews();
+        for (final String f : favs) {
+            salempocket.core.Res r = App.get().looks.get(f);
+            final String label = r != null && r.action != null ? r.action.name : Icons.pretty(f);
+            FrameLayout cell = new FrameLayout(this);
+            cell.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 225), Ui.ACCENT, 10));
+            android.graphics.Bitmap icon = r == null ? null : CanvasGfx.bitmap(r.image());
+            if (icon != null) {
+                FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36), Gravity.CENTER);
+                cell.addView(new ThingsPanel.Pic(this, icon), ip);
+            } else {
+                TextView tx = Ui.label(this, label.replace("...", "").trim(), 10, Ui.TEXT, true);
+                tx.setGravity(Gravity.CENTER);
+                tx.setMaxLines(2);
+                cell.addView(tx, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+            }
+            cell.setOnClickListener(v -> {
+                Client cc = App.get().client;
+                salempocket.core.Res rr = App.get().looks.get(f);
+                if (cc != null && rr != null && rr.action != null && rr.action.ad.length > 0) {
+                    cc.act(rr.action.ad);
+                    status.setText(label);
+                }
+            });
+            cell.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this).setTitle(label).setPositiveButton("Remove from favourites", (d, w) -> {
+                    ActionsPanel.favourite(this, f, false);
+                    favourites(true);
+                }).setNegativeButton("Close", null).show();
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
+            lp.setMargins(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+            favBar.addView(cell, lp);
+        }
+    }
+
+    @Override
+    public void favouritesChanged() {
+        favourites(true);
+    }
+
     @Override
     public void used(String name) {
         closeActions();
@@ -870,6 +1034,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         if (c == null)
             return;
         humours.values = c.humours();
+        refreshIcons();
         int pg = c.progress();
         progBox.setVisibility(pg >= 0 && c.make() == null ? View.VISIBLE : View.GONE);
         if (pg >= 0) {
@@ -930,17 +1095,37 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
         /* fighting */
         List<Long> foes = c.foes();
-        if (!foes.isEmpty()) {
-            World.Gob f = c.world.gob(c.foe() >= 0 ? c.foe() : foes.get(0));
-            String fn = f == null ? "someone" : f.buddy != null ? f.buddy : Icons.pretty(c.world.resName(f.resId));
-            combatText.setText("Fighting " + fn + (foes.size() > 1 ? " and " + (foes.size() - 1) + " more" : ""));
+        /* only foes that are still about (the game keeps a fight going a while after they've gone) */
+        World.Gob me = c.world.gob(c.player());
+        List<World.Gob> near = new java.util.ArrayList<World.Gob>();
+        for (long id : foes) {
+            World.Gob g = c.world.gob(id);
+            if (g != null && (me == null || Math.hypot(g.rc.x - me.rc.x, g.rc.y - me.rc.y) < 40 * World.TILE))
+                near.add(g);
+        }
+        String key = foes.toString();
+        if (!key.equals(foesKey)) {
+            foesKey = key;
+            combatHidden = false; /* a new foe: show the bar again */
+        }
+        if (!near.isEmpty() && !combatHidden) {
+            World.Gob f = c.foe() >= 0 && c.world.gob(c.foe()) != null ? c.world.gob(c.foe()) : near.get(0);
+            String fn = f.buddy != null ? f.buddy : Icons.pretty(c.world.resName(f.resId));
+            combatText.setText("Fighting " + fn + (near.size() > 1 ? " and " + (near.size() - 1) + " more" : "")
+                               + "  \u00b7  tap a move, then tap where to use it");
             if (combatBar.getVisibility() != View.VISIBLE || combatButtons.getChildCount() == 0)
                 combatMoves(c);
             combatBar.setVisibility(View.VISIBLE);
+            combatChip.setVisibility(View.GONE);
         } else {
             combatBar.setVisibility(View.GONE);
+            combatChip.setVisibility(!near.isEmpty() ? View.VISIBLE : View.GONE);
         }
     }
+
+    private boolean combatHidden;
+    private String foesKey = "";
+    private Button combatChip;
 
     /** "gfx/hud/curs/dig" as "dig". */
     static String cursorName(String res) {

@@ -30,6 +30,9 @@ final class ActionsPanel extends LinearLayout {
         void closeActions();
 
         void used(String name);
+
+        /** The favourites changed: the bar on screen is made again. */
+        void favouritesChanged();
     }
 
     private final Listener listener;
@@ -205,9 +208,20 @@ final class ActionsPanel extends LinearLayout {
                 show(client);
             }
         });
+        if (a.leaf() && favourites(ctx).contains(a.name))
+            n.setText("\u2605 " + a.label());
         t.setOnLongClickListener(v -> {
             String d = a.res != null && a.res.pagina != null ? a.res.pagina : "No description.";
-            new AlertDialog.Builder(getContext()).setTitle(a.label()).setMessage(strip(d)).setPositiveButton("Close", null).show();
+            AlertDialog.Builder b = new AlertDialog.Builder(getContext()).setTitle(a.label()).setMessage(strip(d)).setNegativeButton("Close", null);
+            if (a.leaf()) {
+                final boolean fav = favourites(getContext()).contains(a.name);
+                b.setPositiveButton(fav ? "Remove from favourites" : "\u2605 Add to favourites", (dl, w) -> {
+                    favourite(getContext(), a.name, !fav);
+                    show(client);
+                    listener.favouritesChanged();
+                });
+            }
+            b.show();
             return true;
         });
         LinearLayout wrap = new LinearLayout(ctx);
@@ -236,6 +250,23 @@ final class ActionsPanel extends LinearLayout {
     }
 
     /* ---------------------------------------------------------------- recently used */
+
+    /** The actions kept on screen (their resource names, in the order added). */
+    static List<String> favourites(Context c) {
+        List<String> l = new ArrayList<String>();
+        for (String s : c.getSharedPreferences("actions", Context.MODE_PRIVATE).getString("favs", "").split("\n"))
+            if (!s.isEmpty())
+                l.add(s);
+        return l;
+    }
+
+    static void favourite(Context c, String res, boolean on) {
+        List<String> l = favourites(c);
+        l.remove(res);
+        if (on)
+            l.add(res);
+        c.getSharedPreferences("actions", Context.MODE_PRIVATE).edit().putString("favs", String.join("\n", l)).apply();
+    }
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences("actions", Context.MODE_PRIVATE);

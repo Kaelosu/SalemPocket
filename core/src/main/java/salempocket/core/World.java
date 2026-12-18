@@ -362,6 +362,71 @@ public final class World {
         }
     }
 
+    /** A buff or debuff on you (shown as small icons): its picture, its own text, a meter, a number, a countdown. */
+    public static final class Buff {
+        public final int id;
+        public int resId;
+        /** Its text if the server gave one (else the resource's name). */
+        public String tt;
+        /** A meter (percent, -1 none), a number to show on it (-1 none), and a countdown (cmeter percent left over cticks). */
+        public int ameter = -1, nmeter = -1, cmeter = -1, cticks = -1;
+        public boolean major;
+        public long gettime;
+
+        Buff(int id) {
+            this.id = id;
+        }
+
+        Buff copy() {
+            Buff b = new Buff(id);
+            b.resId = resId;
+            b.tt = tt;
+            b.ameter = ameter;
+            b.nmeter = nmeter;
+            b.cmeter = cmeter;
+            b.cticks = cticks;
+            b.major = major;
+            b.gettime = gettime;
+            return b;
+        }
+    }
+
+    private final Map<Integer, Buff> buffs = new java.util.TreeMap<Integer, Buff>();
+    public volatile int buffVersion;
+
+    /** RMSG_BUFF: "clear", "set" (id, resource, text, meters, major) or "rm" (id). */
+    synchronized void buff(Msg m) {
+        String what = m.string();
+        if (what.equals("clear")) {
+            buffs.clear();
+        } else if (what.equals("set")) {
+            int id = m.int32();
+            Buff b = buffs.get(id);
+            if (b == null)
+                buffs.put(id, b = new Buff(id));
+            b.resId = m.uint16();
+            String tt = m.string();
+            b.tt = tt.isEmpty() ? null : tt;
+            b.ameter = m.int32();
+            b.nmeter = m.int32();
+            b.cmeter = m.int32();
+            b.cticks = m.int32();
+            b.major = m.uint8() != 0;
+            b.gettime = System.currentTimeMillis();
+        } else if (what.equals("rm")) {
+            buffs.remove(m.int32());
+        }
+        buffVersion++;
+    }
+
+    /** Your buffs, copied. */
+    public synchronized List<Buff> buffs() {
+        List<Buff> l = new ArrayList<Buff>();
+        for (Buff b : buffs.values())
+            l.add(b.copy());
+        return l;
+    }
+
     private final Map<String, Pagina> paginae = new java.util.LinkedHashMap<String, Pagina>();
     private final Map<String, int[]> cattr = new HashMap<String, int[]>();
     /** Goes up when the actions or attributes change. */

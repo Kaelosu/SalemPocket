@@ -204,6 +204,38 @@ public final class Client implements Session.Listener {
         walk(new Coord((int) Math.round(at.x + dx / l * dist), (int) Math.round(at.y + dy / l * dist)));
     }
 
+    /** The last direct walk sent (thousandths of a turn), or -1 if none. */
+    private int dwalkAt = -1;
+
+    /**
+     * Walks straight on the way the stick points, as the desktop's W A S D keys do ("dwalk" to the game screen): no
+     * target to click, so you can walk while an attack is aimed, and letting go just stops you, facing the way you went.
+     * `dx`, `dy`: a direction in game units (y is south).
+     */
+    public synchronized void dwalk(double dx, double dy) {
+        if (gameui < 0 || (dx == 0 && dy == 0))
+            return;
+        double a = Math.atan2(dy, dx) / (Math.PI * 2);
+        int t = (int) Math.round((a - Math.floor(a)) * 1000) % 1000;
+        if (dwalkAt >= 0) {
+            int d = Math.abs(t - dwalkAt);
+            if (Math.min(d, 1000 - d) < 6)
+                return; /* about the same way: no need to say it again */
+        }
+        dwalkAt = t;
+        lastDx = dx / Math.hypot(dx, dy);
+        lastDy = dy / Math.hypot(dx, dy);
+        session.wdgmsg(gameui, "dwalk", t);
+    }
+
+    /** Stops a direct walk. */
+    public synchronized void dwalkStop() {
+        if (gameui < 0 || dwalkAt < 0)
+            return;
+        dwalkAt = -1;
+        session.wdgmsg(gameui, "dwalk");
+    }
+
     /** The way the stick last pointed (a unit vector), or 0, 0. */
     private double lastDx, lastDy;
 
@@ -687,6 +719,122 @@ public final class Client implements Session.Listener {
     }
 
     /** Uses an action from the game's action menu (what its button sends). */
+    /* ---------------------------------------------------------------- feasting (gluttony) */
+
+    /** The feast: whether the fork is offered, what you crave, whether you're feasting, and the feast's numbers. */
+    public static final class Feast {
+        /** The fork: you can start feasting (it sends "gobble"). */
+        public boolean available;
+        /** What you crave (a resource id), or -1. */
+        public int craving = -1;
+        /** Feasting now. */
+        public boolean feasting;
+        /** Gluttony levels per humour (thousandths: blood, phlegm, yellow bile, black bile), or null. */
+        public int[] levels;
+        /** Gobble points, or -1. */
+        public int points = -1;
+        /** Food type modifiers: resource id and factor. */
+        public List<int[]> typeIds = new ArrayList<int[]>();
+        public List<Double> typeMods = new ArrayList<Double>();
+        /** Which humour last went up a level (0-3), and when; -1 if none. */
+        public int levelUp = -1;
+        public long levelUpAt;
+    }
+
+    private final Feast feast = new Feast();
+
+    public synchronized Feast feast() {
+        Feast f = new Feast();
+        f.available = feast.available;
+        f.craving = feast.craving;
+        f.feasting = feast.feasting;
+        f.levels = feast.levels == null ? null : feast.levels.clone();
+        f.points = feast.points;
+        f.typeIds = new ArrayList<int[]>(feast.typeIds);
+        f.typeMods = new ArrayList<Double>(feast.typeMods);
+        f.levelUp = feast.levelUp;
+        f.levelUpAt = feast.levelUpAt;
+        return f;
+    }
+
+    /** Takes the fork: starts feasting. */
+    public synchronized void gobble() {
+        act("gobble");
+    }
+
+    private boolean feastMessage(String name, Object[] args) {
+        switch (name) {
+            case "gavail":
+                feast.available = args.length > 0 && Panels.num(args[0]) != 0;
+                return true;
+            case "cravail":
+                feast.craving = args.length > 0 && args[0] instanceof Number ? Panels.num(args[0]) : -1;
+                return true;
+            case "gobble":
+                feast.feasting = args.length > 0 && Panels.num(args[0]) != 0;
+                if (!feast.feasting) {
+                    feast.levels = null;
+                    feast.points = -1;
+                    feast.typeIds.clear();
+                    feast.typeMods.clear();
+                }
+                return true;
+            case "gtm": {
+                int[] n = new int[4];
+                for (int i = 0; i < 4 && i < args.length; i++)
+                    n[i] = Panels.num(args[i]);
+                feast.levels = n;
+                return true;
+            }
+            case "glvlup":
+                feast.levelUp = args.length > 0 ? Panels.num(args[0]) : -1;
+                feast.levelUpAt = System.currentTimeMillis();
+                return true;
+            case "glvls":
+                feast.points = args.length > 0 ? Panels.num(args[0]) : -1;
+                return true;
+            case "gtypemod": {
+                if (args.length < 2)
+                    return true;
+                int r = Panels.num(args[0]);
+                double a = Panels.num(args[1]) / 100.0;
+                for (int i = 0; i < feast.typeIds.size(); i++)
+                    if (feast.typeIds.get(i)[0] == r) {
+                        feast.typeMods.set(i, a);
+                        return true;
+                    }
+                feast.typeIds.add(new int[] {r});
+                feast.typeMods.add(a);
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    /* ---------------------------------------------------------------- shops */
+
+    /** Buys what a shop box (a stall's goods) offers. */
+    public synchronized void buy(Panels.Shop s) {
+        trace("buy " + s.id);
+        session.wdgmsg(s.id, "buy");
+    }
+
+    /** Your own stall: takes the goods out of a box onto your cursor. */
+    public synchronized void shopTake(Panels.Shop s) {
+        session.wdgmsg(s.id, "take");
+    }
+
+    /** Your own stall: puts what you're holding in a box. */
+    public synchronized void shopPut(Panels.Shop s) {
+        session.wdgmsg(s.id, "drop");
+    }
+
+    /** Your own stall: moves goods between a box and your inventory (shift-click, -1 out; scrolling, +1 in). */
+    public synchronized void shopMove(Panels.Shop s, int dir) {
+        session.wdgmsg(s.id, "xf", dir);
+    }
+
     /** Until when everything the server says about widgets goes in the log (after an action, to see its answer). */
     private volatile long watchUntil;
 
@@ -814,6 +962,8 @@ public final class Client implements Session.Listener {
             events.status();
         } else if (id == gameui && name.equals("ins") && args.length > 0) {
             insanity = Panels.num(args[0]);
+            events.status();
+        } else if (id == gameui && feastMessage(name, args)) {
             events.status();
         } else if (id == gameui && name.equals("prog")) {
             progress = args.length > 0 ? Panels.num(args[0]) : -1;
