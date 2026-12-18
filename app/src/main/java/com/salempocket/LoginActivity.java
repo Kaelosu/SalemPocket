@@ -41,7 +41,7 @@ public class LoginActivity extends Activity implements Client.Events {
 
         TextView title = Ui.label(this, "Salem Pocket", 28, Ui.TEXT, true);
         col.addView(title);
-        TextView sub = Ui.label(this, "Prototype \u00b7 the map, from above", 14, Ui.TEXT2, false);
+        TextView sub = Ui.label(this, "Prototype \u00b7 build from GitHub", 14, Ui.TEXT2, false);
         sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 28));
         col.addView(sub);
 

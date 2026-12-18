@@ -236,7 +236,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private void more() {
         String view = flat ? "Show the 3D view" : "Show the flat map";
         String look = plain ? "Flat map: the game's textures" : "Flat map: plain colours (faster)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -244,6 +244,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             } else if (w == 1) {
                 plain = !plain;
                 map.plain(plain);
+            } else if (w == 2) {
+                Ui.showLog(this);
             } else {
                 confirmLogout();
             }

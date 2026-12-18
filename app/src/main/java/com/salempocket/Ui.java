@@ -59,4 +59,23 @@ final class Ui {
     static int alpha(int color, int a) {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color));
     }
+
+    /** The app's log (what happened, and any problems), with a button to copy it to send. */
+    static void showLog(android.app.Activity a) {
+        java.util.List<String> lines = salempocket.core.Client.traceLog();
+        final String all = lines.isEmpty() ? "(nothing logged yet)" : String.join("\n", lines);
+        TextView t = label(a, all, 11, TEXT, false);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextIsSelectable(true);
+        t.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
+        android.widget.ScrollView sv = new android.widget.ScrollView(a);
+        sv.addView(t);
+        sv.post(() -> sv.fullScroll(android.view.View.FOCUS_DOWN));
+        new android.app.AlertDialog.Builder(a).setTitle("Log").setView(sv).setPositiveButton("Copy", (d, w) -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) a.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            if (cm != null)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Salem Pocket log", all));
+            android.widget.Toast.makeText(a, "Log copied", android.widget.Toast.LENGTH_SHORT).show();
+        }).setNegativeButton("Close", null).show();
+    }
 }

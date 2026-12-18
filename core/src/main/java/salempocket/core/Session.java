@@ -171,7 +171,7 @@ public final class Session {
                     packet(msg);
                 } catch (RuntimeException e) {
                     /* a message this app doesn't understand: skip it rather than drop the session */
-                    System.err.println("salempocket: bad packet type " + msg.type + ": " + e);
+                    Client.trace("bad packet type " + msg.type, e);
                 }
             }
         } catch (IOException e) {
@@ -264,14 +264,14 @@ public final class Session {
     private void reliable(int seq, Msg m) {
         if (seq == rseq) {
             int last;
-            handle(m);
+            safeHandle(m);
             while (true) {
                 last = rseq;
                 rseq = (rseq + 1) % 65536;
                 Msg next = waiting.remove(rseq);
                 if (next == null)
                     break;
-                handle(next);
+                safeHandle(next);
             }
             synchronized (writer) {
                 if (acktime < 0)
@@ -281,6 +281,18 @@ public final class Session {
             }
         } else if (Math.floorMod(seq - rseq, 65536) < 32768) {
             waiting.put(seq, m);
+        }
+    }
+
+    /**
+     * Handles a reliable message; one this app can't read is logged and passed over. (Before, it stopped the queue:
+     * the message was never acknowledged, so the server kept sending it and everything after it waited for ever.)
+     */
+    private void safeHandle(Msg m) {
+        try {
+            handle(m);
+        } catch (RuntimeException e) {
+            Client.trace("a message from the server (type " + m.type + ") couldn't be read; skipped", e);
         }
     }
 

@@ -107,9 +107,36 @@ public final class Client implements Session.Listener {
     private final ArrayDeque<String> log = new ArrayDeque<String>();
     private final Panels panels = new Panels();
 
-    /** A line in the phone's log (Android Studio's Logcat, filter "salempocket"): how far a session got. */
+    private static final ArrayDeque<String> TRACE = new ArrayDeque<String>();
+
+    /**
+     * A line in the phone's log (Android Studio's Logcat, filter "salempocket"): how far a session got. The last few
+     * hundred lines are also kept here, so the app can show them and you can copy them without a computer.
+     */
     public static void trace(String s) {
         System.out.println("salempocket: " + s);
+        String line = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) + " " + s;
+        synchronized (TRACE) {
+            TRACE.addLast(line);
+            while (TRACE.size() > 400)
+                TRACE.removeFirst();
+        }
+    }
+
+    /** A problem, with where in the code it happened (the first few lines of its stack). */
+    public static void trace(String s, Throwable t) {
+        StringBuilder b = new StringBuilder(s).append(": ").append(t);
+        StackTraceElement[] st = t.getStackTrace();
+        for (int i = 0; i < st.length && i < 8; i++)
+            b.append("\n    at ").append(st[i]);
+        trace(b.toString());
+    }
+
+    /** The kept log lines, oldest first. */
+    public static List<String> traceLog() {
+        synchronized (TRACE) {
+            return new ArrayList<String>(TRACE);
+        }
     }
 
     private Client(Session s, Events events) {
@@ -315,12 +342,17 @@ public final class Client implements Session.Listener {
         String t = base(type);
         widgets.put(id, new Object[] {t, parent});
         Object[] pw = widgets.get(parent);
-        if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
-            if (t.equals("sm"))
-                events.menu(panels.menu);
-            else
-                events.panels();
-            return;
+        try {
+            if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
+                if (t.equals("sm"))
+                    events.menu(panels.menu);
+                else
+                    events.panels();
+                return;
+            }
+        } catch (RuntimeException e) {
+            trace("widget " + id + " " + type + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)
+                  + " couldn't be read", e);
         }
         if (widgets.size() < 80 || t.equals("gameui") || t.equals("mapview") || t.equals("charlist"))
             trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") ? " " + java.util.Arrays.deepToString(cargs) : ""));
@@ -352,12 +384,16 @@ public final class Client implements Session.Listener {
     @Override
     public synchronized void widgetMessage(int id, String name, Object[] args) {
         Panels.Menu m = panels.menu;
-        if (panels.message(id, name, args)) {
-            if (m != null && panels.menu == null)
-                events.menu(null);
-            else
-                events.panels();
-            return;
+        try {
+            if (panels.message(id, name, args)) {
+                if (m != null && panels.menu == null)
+                    events.menu(null);
+                else
+                    events.panels();
+                return;
+            }
+        } catch (RuntimeException e) {
+            trace("message " + name + " to widget " + id + " " + java.util.Arrays.deepToString(args) + " couldn't be read", e);
         }
         if (id == charlist && name.equals("add") && args.length > 0) {
             chars.add(String.valueOf(args[0]));
@@ -387,11 +423,15 @@ public final class Client implements Session.Listener {
             destroyWidget(k);
         widgets.remove(id);
         Panels.Menu m = panels.menu;
-        if (panels.destroyed(id)) {
-            if (m != null && panels.menu == null)
-                events.menu(null);
-            else
-                events.panels();
+        try {
+            if (panels.destroyed(id)) {
+                if (m != null && panels.menu == null)
+                    events.menu(null);
+                else
+                    events.panels();
+            }
+        } catch (RuntimeException e) {
+            trace("removing widget " + id + " went wrong", e);
         }
         if (id == charlist)
             charlist = -1;

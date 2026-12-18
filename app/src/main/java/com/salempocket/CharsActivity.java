@@ -31,6 +31,11 @@ public class CharsActivity extends Activity implements Client.Events {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         col.addView(list);
+        android.widget.Button log = Ui.button(this, "Log", false);
+        log.setOnClickListener(v -> Ui.showLog(this));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
+        llp.topMargin = Ui.dp(this, 20);
+        col.addView(log, llp);
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
         sv.addView(col);
@@ -75,6 +80,15 @@ public class CharsActivity extends Activity implements Client.Events {
         chosen = true;
         status.setText("Entering the game as " + name + "\u2026");
         c.play(name);
+        /* if the game screen hasn't come in a while, say so, and let another try happen */
+        list.postDelayed(() -> {
+            Client cc = App.get().client;
+            if (!isFinishing() && cc != null && !cc.inGame()) {
+                chosen = false;
+                status.setText("The game hasn't opened " + name + " yet. Tap it to try again, or tap Log and send me what it says.");
+                status.setTextColor(Ui.ERR);
+            }
+        }, 20000);
     }
 
     @Override

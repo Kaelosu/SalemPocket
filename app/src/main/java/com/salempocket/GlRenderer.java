@@ -116,6 +116,21 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         Client c = client;
         if (c == null)
             return;
+        try {
+            frame(c, t0);
+        } catch (RuntimeException e) {
+            /* one bad frame mustn't end the app: log it (not every frame) and carry on */
+            if (t0 - lastError > 5000) {
+                lastError = t0;
+                Client.trace("3d: a frame went wrong", e);
+            }
+        }
+        lastFrameMs = System.currentTimeMillis() - t0;
+    }
+
+    private long lastError;
+
+    private void frame(Client c, long t0) {
         follow(c, t0);
         Scene3.Frame f = scene.build(c.player(), t0);
         GLES20.glUseProgram(prog);
@@ -158,7 +173,6 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             sweep();
         if (listener != null)
             listener.drawn(scene, f);
-        lastFrameMs = System.currentTimeMillis() - t0;
     }
 
     /** The camera follows you, easing towards you as the desktop's default camera does. */

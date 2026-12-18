@@ -478,10 +478,17 @@ public class CoreTest {
         check(Math.abs(back.x - 1234) <= 1 && Math.abs(back.y - 1567) <= 1, "screen and map positions agree");
 
         things(f, s, c, panelNews, menus);
+
+        System.out.println("G11. a message the app can't read is skipped, and the ones after it still arrive");
+        Msg bad = new Msg(Msg.RMSG_NEWWDG);
+        bad.adduint16(50).addstring("weird").adduint16(3).adduint8(99).adduint8(1).adduint8(2);
+        f.rel(33, bad, wdgmsg(3, "msg", "After a bad one."));
+        check(waitFor(() -> said.contains("After a bad one."), 3000), "the next message still came through");
+        check(Client.traceLog().stream().anyMatch(x -> x.contains("couldn't be read; skipped")), "and the bad one is in the app's log");
         texturedMap(dir, s);
 
         System.out.println("G8. logging out");
-        f.rel(33, wdgmsg(3, "err", "You are too tired."));
+        f.rel(35, wdgmsg(3, "err", "You are too tired."));
         check(waitFor(() -> said.contains("You are too tired."), 2000), "an error message shown");
         c.logout();
         check(waitFor(() -> !f.of(Session.MSG_CLOSE).isEmpty(), 3000), "the server is told");
