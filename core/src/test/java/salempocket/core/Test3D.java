@@ -354,7 +354,7 @@ public class Test3D {
                         realOnes++;
                     }
                 }
-                for (String n : new String[] {"gfx/tiles/grass", "gfx/tiles/water", "gfx/tiles/beach"}) {
+                for (String n : new String[] {"gfx/tiles/grass", "gfx/tiles/water", "gfx/tiles/beach", "gfx/tiles/mine-iron", "gfx/tiles/mountain"}) {
                     File fl = new File(rd, n + ".res");
                     if (fl.isFile())
                         CoreTest.served.put(n, Files.readAllBytes(fl.toPath()));
@@ -468,7 +468,7 @@ public class Test3D {
             check(gp != null, "the goat is drawn");
             synchronized (world) {
                 /* walking: animations made for a walking speed only play while it walks */
-                World.Gob wg = world.gobFor(goat, 1);
+                World.Gob wg = world.live(goat);
                 wg.ls = wg.rc;
                 wg.lt = new Coord(wg.rc.x + 200, wg.rc.y);
                 wg.lc = 100;
@@ -510,7 +510,7 @@ public class Test3D {
                     if (p.gob == goat)
                         before = p;
                 synchronized (world) {
-                    World.Gob wg = world.gobFor(goat, 1);
+                    World.Gob wg = world.live(goat);
                     java.util.Map<Integer, Object[]> ol = new java.util.HashMap<Integer, Object[]>();
                     ol.put(1, new Object[] {90, new byte[] {22, 0, 10, 0}, System.currentTimeMillis() - 1500});
                     wg.overlays = ol;
@@ -524,7 +524,7 @@ public class Test3D {
                 check(during != null && before != null && during.xf[14] > before.xf[14] + 3, "climbing lifts the body as it goes: "
                       + (during == null || before == null ? "?" : (during.xf[14] - before.xf[14])));
                 synchronized (world) {
-                    world.gobFor(goat, 1).overlays = java.util.Collections.emptyMap();
+                    world.live(goat).overlays = java.util.Collections.emptyMap();
                 }
             }
             /* a strip of the goat and the horse walking, close up */
@@ -541,7 +541,7 @@ public class Test3D {
                 if (wg == null)
                     continue;
                 synchronized (world) {
-                    World.Gob x = world.gobFor(wg.id, 1);
+                    World.Gob x = world.live(wg.id);
                     /* walking on the spot at a walking pace (from A to A+300 over many steps, but drawn at A) */
                     x.ls = x.rc;
                     x.lt = new Coord(x.rc.x + 300, x.rc.y);
@@ -594,6 +594,49 @@ public class Test3D {
         soft.draw(s, f, painter);
         ImageIO.write(soft.img, "PNG", new File(dir, "scene3d-turned.png"));
         check(new File(dir, "scene3d-turned.png").length() > 5000, "and turned and zoomed in");
+
+        if (CoreTest.served.containsKey("gfx/tiles/mine-iron")) {
+            System.out.println("D7. a mine: walls stand where the dug-out floor meets the rock, as tall as the cave says");
+            Res mi = Res.parse("gfx/tiles/mine-iron", CoreTest.served.get("gfx/tiles/mine-iron"));
+            check(Scene3.caveHeight(mi) == 25, "mine tiles are caves 25 tall: " + Scene3.caveHeight(mi));
+            if (CoreTest.served.containsKey("gfx/tiles/grass"))
+                check(Scene3.caveHeight(Res.parse("gfx/tiles/grass", CoreTest.served.get("gfx/tiles/grass"))) == 0, "grass isn't");
+            World mw = new World();
+            World.Grid mg = new World.Grid(new Coord(0, 0));
+            /* rock (1) everywhere, a corridor of mine floor (0) along y = 20, x 10..29 */
+            for (int y = 0; y < World.GRID; y++)
+                for (int x = 0; x < World.GRID; x++)
+                    mg.tiles[x + y * World.GRID] = y == 20 && x >= 10 && x < 30 ? 0 : 1;
+            mw.putGrid(mg);
+            mw.tilemap(new Msg(0, new Msg(0).adduint8(0).addstring("gfx/tiles/mine-iron").adduint16(1).adduint8(1).addstring("gfx/tiles/mountain")
+                .adduint16(1).blob));
+            MapPainter mp = new MapPainter();
+            mp.looks = looks;
+            Scene3 ms = new Scene3(mw, looks, mp);
+            ms.w = 720;
+            ms.h = 1280;
+            ms.cx = 20 * World.TILE;
+            ms.cy = 20 * World.TILE;
+            ms.updateCamera();
+            int walls = 0, quads = 0;
+            for (int k = 0; k < 40; k++) {
+                walls = 0;
+                quads = 0;
+                for (Scene3.Part p : ms.build(-1, System.currentTimeMillis()).solid)
+                    if (p.gob == 0 && p.mat.tex != null && p.mat.tex.res == null) {
+                        walls++;
+                        quads += p.idx.length / 6;
+                    }
+                if (quads >= 42)
+                    break;
+                looks.idle(500);
+            }
+            /* the corridor: 20 tiles, rock on both long sides (40 walls) and at both ends (2) */
+            check(quads == 42, "walls along both sides and the two ends of the corridor: " + quads + " in " + walls + " meshes");
+            Soft ws = new Soft(720, 1280);
+            ws.draw(ms, ms.build(-1, System.currentTimeMillis()), mp);
+            ImageIO.write(ws.img, "PNG", new File(dir, "mine.png"));
+        }
         looks.close();
     }
 }

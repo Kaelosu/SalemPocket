@@ -734,7 +734,179 @@ public final class Scene3 {
                 if (gr == null || gr.stamp != stamp)
                     grounds.put(key, gr = groundMesh(kx, ky, stamp));
                 f.ground.add(gr);
+                f.solid.addAll(walls(key, kx, ky, stamp));
             }
+    }
+
+    /* ---------------------------------------------------------------- mine walls */
+
+    /** A chunk's mine walls, and what they were made from (made again if a cave's look was still on its way). */
+    private static final class Walls {
+        long stamp;
+        int gen;
+        boolean complete;
+        List<Part> parts;
+    }
+
+    private final Map<Long, Walls> walls = new LinkedHashMap<Long, Walls>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Walls> e) {
+            return size() > 200;
+        }
+    };
+
+    /** For each tile type: its wall height if it is a cave floor (a mine's), 0 if not, -1 while unknown. */
+    private final Map<String, Integer> caveHeights = new HashMap<String, Integer>();
+
+    /** A tile resource's wall height if it is a cave ("haven/resutil/CaveTile", as the mines' tiles are), else 0. */
+    static int caveHeight(Res r) {
+        List<byte[]> code = r.raw.get("code");
+        if (code == null)
+            return 0;
+        byte[] pat = "haven/resutil/CaveTile".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        for (byte[] c : code) {
+            if (indexOf(c, pat, 0) < 0)
+                continue;
+            /* new CaveTile(id, set, h, tex): "bipush h; aload_3; invokespecial" */
+            for (int i = 0; i + 3 < c.length; i++)
+                if ((c[i] & 0xff) == 0x10 && (c[i + 2] & 0xff) == 0x2d && (c[i + 3] & 0xff) == 0xb7 && c[i + 1] > 0)
+                    return c[i + 1];
+            return 25;
+        }
+        return 0;
+    }
+
+    private static int indexOf(byte[] b, byte[] p, int from) {
+        outer:
+        for (int i = from; i + p.length <= b.length; i++) {
+            for (int j = 0; j < p.length; j++)
+                if (b[i + j] != p[j])
+                    continue outer;
+            return i;
+        }
+        return -1;
+    }
+
+    private Res tileLook(int t) {
+        String n = world.tileset(t);
+        return n == null ? null : looks.get(n, world.tilesetVersion(t));
+    }
+
+    /** -1 unknown (on its way), 0 not a cave, else the wall height. */
+    private int cave(int t) {
+        String n = world.tileset(t);
+        if (n == null)
+            return 0;
+        Integer h = caveHeights.get(n);
+        if (h != null)
+            return h;
+        Res r = tileLook(t);
+        if (r == null)
+            return looks.failure(n) != null ? 0 : -1;
+        caveHeights.put(n, h = caveHeight(r));
+        return h;
+    }
+
+    private static final int[] WDX = {-1, 0, 1, 0}, WDY = {0, -1, 0, 1};
+    /* each side's wall: from corner (x+a, y+b) to (x+c, y+d), and which way it faces (GL space, y turned round) */
+    private static final int[][] WEDGE = {{0, 1, 0, 0}, {0, 0, 1, 0}, {1, 0, 1, 1}, {1, 1, 0, 1}};
+    private static final float[][] WNRM = {{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}};
+
+    /**
+     * A chunk's mine walls, as the desktop's CaveTile makes them: where a tile that isn't a cave floor borders a cave
+     * floor of a lower tile number, a wall stands on that edge, the cave's height tall, painted with the cave tile's
+     * picture.
+     */
+    private List<Part> walls(Long key, int kx, int ky, long stamp) {
+        Walls w = walls.get(key);
+        int gen = looks.generation;
+        if (w != null && w.stamp == stamp && (w.complete || w.gen == gen))
+            return w.parts;
+        if (w == null)
+            walls.put(key, w = new Walls());
+        w.stamp = stamp;
+        w.gen = gen;
+        w.complete = true;
+        w.parts = new ArrayList<Part>();
+        MapPainter.Tiles ts = new MapPainter.Tiles(world);
+        int c = MapPainter.CHUNK, tx0 = kx * c, ty0 = ky * c;
+        List<int[]> quads = new ArrayList<int[]>();
+        for (int y = 0; y < c; y++)
+            for (int x = 0; x < c; x++) {
+                int tx = tx0 + x, ty = ty0 + y, t = ts.num(tx, ty);
+                if (t < 0)
+                    continue;
+                for (int o = 0; o < 4; o++) {
+                    int n = ts.num(tx + WDX[o], ty + WDY[o]);
+                    if (n < 0 || n >= t)
+                        continue;
+                    int hn = cave(n);
+                    if (hn < 0) {
+                        w.complete = false;
+                        continue;
+                    }
+                    if (hn == 0)
+                        continue;
+                    int ht = cave(t);
+                    if (ht < 0) {
+                        w.complete = false;
+                        continue;
+                    }
+                    if (ht > 0)
+                        continue;
+                    quads.add(new int[] {n, tx, ty, o, hn});
+                }
+            }
+        if (quads.isEmpty())
+            return w.parts;
+        /* one mesh per cave kind */
+        Map<Integer, List<int[]>> groups = new LinkedHashMap<Integer, List<int[]>>();
+        for (int[] q : quads) {
+            List<int[]> l = groups.get(q[0]);
+            if (l == null)
+                groups.put(q[0], l = new ArrayList<int[]>());
+            l.add(q);
+        }
+        for (Map.Entry<Integer, List<int[]>> e : groups.entrySet()) {
+            Res r = tileLook(e.getKey());
+            Res.Image img = r == null ? null : r.image();
+            if (img == null)
+                continue;
+            List<int[]> l = e.getValue();
+            int nv = l.size() * 4;
+            float[] pos = new float[nv * 3], nrm = new float[nv * 3], uv = new float[nv * 2];
+            short[] idx = new short[l.size() * 6];
+            int v = 0, k = 0;
+            for (int[] q : l) {
+                int tx = q[1], ty = q[2], o = q[3], h = q[4];
+                int[] ed = WEDGE[o];
+                int ax = tx + ed[0], ay = ty + ed[1], bx = tx + ed[2], by = ty + ed[3];
+                float za = tileZ(ax, ay), zb = tileZ(bx, by);
+                float[][] pts = {{ax, ay, za}, {bx, by, zb}, {bx, by, zb + h}, {ax, ay, za + h}};
+                float[][] tc = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+                for (int i = 0; i < 4; i++) {
+                    pos[(v + i) * 3] = pts[i][0] * World.TILE;
+                    pos[(v + i) * 3 + 1] = -pts[i][1] * World.TILE;
+                    pos[(v + i) * 3 + 2] = pts[i][2];
+                    System.arraycopy(WNRM[o], 0, nrm, (v + i) * 3, 3);
+                    uv[(v + i) * 2] = tc[i][0];
+                    uv[(v + i) * 2 + 1] = tc[i][1];
+                }
+                idx[k++] = (short) v;
+                idx[k++] = (short) (v + 2);
+                idx[k++] = (short) (v + 3);
+                idx[k++] = (short) v;
+                idx[k++] = (short) (v + 1);
+                idx[k++] = (short) (v + 2);
+                v += 4;
+            }
+            Model.Mat mat = new Model.Mat(-1);
+            mat.tex = new Model.TexRef(null, 0, img.id);
+            mat.noCull = true;
+            mat.clip = false;
+            w.parts.add(new Part(new Model.Geom(nv, pos, nrm, uv), idx, mat, r, M4.id(), 0));
+        }
+        return w.parts;
     }
 
     /** A chunk's height mesh: a vertex at every tile corner, texture coordinates over its picture. */

@@ -41,6 +41,10 @@ public final class Panels {
         public String name;
         /** The other text lines of its description. */
         public List<String> info = Collections.emptyList();
+        /** Its purity (the aether of its four elements, 0-1), or -1 if it has none or it isn't known yet. */
+        public double purity = -1;
+        /** Its four elements (aether, mercury, sulphur, lead; 0-1), or null. */
+        public double[] alchemy;
 
         Item(int id) {
             this.id = id;
@@ -55,6 +59,8 @@ public final class Panels {
             c.meter = meter;
             c.name = name;
             c.info = info;
+            c.purity = purity;
+            c.alchemy = alchemy;
             return c;
         }
     }
@@ -104,10 +110,42 @@ public final class Panels {
         public String caption;
         public final List<Inv> invs = new ArrayList<Inv>();
         public final List<Bin> bins = new ArrayList<Bin>();
+        /** Its buttons (a question's answers: "Yes", "Travel", "Cancel"...), and the lines of text in it. */
+        public final List<Button> buttons = new ArrayList<Button>();
+        public final List<Label> labels = new ArrayList<Label>();
+        /** Whether it was made just to hold a stack's or a bag's things (no window of its own in the game). */
+        public boolean loose;
 
         Win(int id) {
             this.id = id;
         }
+    }
+
+    /** A button in a window: pressing it sends "activate". */
+    public static final class Button {
+        public final int id;
+        public String text;
+
+        Button(int id, String text) {
+            this.id = id;
+            this.text = text;
+        }
+    }
+
+    /** A line of text in a window. */
+    public static final class Label {
+        public final int id;
+        public String text;
+
+        Label(int id, String text) {
+            this.id = id;
+            this.text = text;
+        }
+    }
+
+    /** Resource names for the ids the server uses (an item's description names its parts by resource). */
+    public interface Names {
+        String name(int resId);
     }
 
     /** The right-click menu. */
@@ -150,6 +188,25 @@ public final class Panels {
     /** Where things are: item -> inventory or equipment, inventory/bin -> window. */
     private final Map<Integer, Integer> parents = new HashMap<Integer, Integer>();
     int mainInv = -1, equipory = -1, hand = -1;
+    /** Every widget's parent (to find the window something is in, however deep). */
+    private final Map<Integer, Integer> tree = new HashMap<Integer, Integer>();
+    private final Map<Integer, Button> buttons = new HashMap<Integer, Button>();
+    private final Map<Integer, Label> labels = new HashMap<Integer, Label>();
+    Names names;
+
+    /** The window a widget is in (its parent's, its grandparent's...), or null. */
+    private Win windowOf(int parent) {
+        for (int i = 0, p = parent; i < 12; i++) {
+            Win w = wins.get(p);
+            if (w != null)
+                return w;
+            Integer up = tree.get(p);
+            if (up == null)
+                return null;
+            p = up;
+        }
+        return null;
+    }
     Menu menu;
     int version;
 
@@ -157,7 +214,30 @@ public final class Panels {
 
     /** A new widget; `gameui` and `parentType` tell where it goes. Returns true if it's one of these. */
     boolean created(int id, String type, int parent, String parentType, boolean underGameUi, Object[] pargs, Object[] cargs) {
+        tree.put(id, parent);
         switch (type) {
+            case "btn": {
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                Button b = new Button(id, cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "OK");
+                buttons.put(id, b);
+                w.buttons.add(b);
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
+            case "lbl": {
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                Label l = new Label(id, cargs.length > 0 && cargs[0] instanceof String ? (String) cargs[0] : "");
+                labels.put(id, l);
+                w.labels.add(l);
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
             case "sm": {
                 List<String> o = new ArrayList<String>();
                 for (Object a : cargs)
@@ -176,23 +256,22 @@ public final class Panels {
                 if (cargs.length > 0 && cargs[0] instanceof Coord)
                     v.size = (Coord) cargs[0];
                 invs.put(id, v);
-                if (underGameUi && pargs.length > 0 && "inv".equals(pargs[0])) {
-                    if (pargs.length > 1 && pargs[1] instanceof String) {
-                        /* a second inventory of yours with a name (a backpack): shown like a container */
-                        Win w = new Win(-id);
-                        w.caption = (String) pargs[1];
-                        wins.put(-id, w);
-                        w.invs.add(v);
-                        parents.put(id, -id);
-                    } else {
-                        mainInv = id;
-                    }
+                Win in = underGameUi ? null : windowOf(parent);
+                if (in != null) {
+                    in.invs.add(v);
+                    parents.put(id, in.id);
+                } else if (underGameUi && pargs.length > 0 && "inv".equals(pargs[0]) && !(pargs.length > 1 && pargs[1] instanceof String)
+                           && mainInv < 0) {
+                    mainInv = id;
                 } else {
-                    Win w = wins.get(parent);
-                    if (w != null) {
-                        w.invs.add(v);
-                        parents.put(id, parent);
-                    }
+                    /* an inventory in no window: a second one of yours with a name (a backpack), or what a stack or a
+                     * bag holds (opening a stack of bones or lard): shown like a container */
+                    Win w = new Win(-id);
+                    w.caption = pargs.length > 1 && pargs[1] instanceof String ? (String) pargs[1] : "Contents";
+                    w.loose = !(pargs.length > 1 && pargs[1] instanceof String);
+                    wins.put(-id, w);
+                    w.invs.add(v);
+                    parents.put(id, -id);
                 }
                 version++;
                 return true;
@@ -204,10 +283,10 @@ public final class Panels {
                 b.av = cargs.length > 2 ? num(cargs[2]) : 0;
                 b.bi = cargs.length > 3 ? num(cargs[3]) : 0;
                 bins.put(id, b);
-                Win w = wins.get(parent);
+                Win w = windowOf(parent);
                 if (w != null) {
                     w.bins.add(b);
-                    parents.put(id, parent);
+                    parents.put(id, w.id);
                 }
                 version++;
                 return true;
@@ -264,11 +343,23 @@ public final class Panels {
                     it.meter = args.length > 0 ? num(args[0]) : -1;
                     break;
                 case "tt":
-                    describe(it, args);
+                    describe(it, args, names);
                     break;
                 default:
                     return false;
             }
+            version++;
+            return true;
+        }
+        Label lb = labels.get(id);
+        if (lb != null && name.equals("set") && args.length > 0) {
+            lb.text = String.valueOf(args[0]);
+            version++;
+            return true;
+        }
+        Button bt = buttons.get(id);
+        if (bt != null && name.equals("ch") && args.length > 0) {
+            bt.text = String.valueOf(args[0]);
             version++;
             return true;
         }
@@ -294,11 +385,23 @@ public final class Panels {
 
     /** A widget went away; returns true if it was one of these. */
     boolean destroyed(int id) {
+        tree.remove(id);
         if (menu != null && id == menu.id) {
             menu = null;
             return true;
         }
         boolean was = false;
+        Button bt = buttons.remove(id);
+        Label lb = labels.remove(id);
+        if (bt != null || lb != null) {
+            Integer p = parents.remove(id);
+            Win w = p == null ? null : wins.get(p);
+            if (w != null) {
+                w.buttons.remove(bt);
+                w.labels.remove(lb);
+            }
+            was = true;
+        }
         Item it = items.remove(id);
         if (it != null) {
             Integer p = parents.remove(id);
@@ -354,6 +457,13 @@ public final class Panels {
 
     /** The item's description: lists of [resource id, values...] and plain strings. Its name is the first text value. */
     static void describe(Item it, Object[] tt) {
+        describe(it, tt, null);
+    }
+
+    static void describe(Item it, Object[] tt, Names names) {
+        double[] al = names == null ? null : alchemy(tt, names, 0);
+        it.alchemy = al;
+        it.purity = al == null ? -1 : al[0];
         String name = null;
         List<String> info = new ArrayList<String>();
         for (Object o : tt) {
@@ -377,6 +487,39 @@ public final class Panels {
         }
         it.name = name;
         it.info = info;
+    }
+
+    /**
+     * An item's four elements from its description: the part made by "ui/tt/alch" (four numbers, ten-thousandths),
+     * its own or that of what it holds (a bucket's water), as the desktop's WItem finds it. Null if none.
+     */
+    static double[] alchemy(Object[] tt, Names names, int depth) {
+        if (depth > 4)
+            return null;
+        for (Object o : tt) {
+            if (!(o instanceof Object[]))
+                continue;
+            Object[] a = (Object[]) o;
+            if (a.length >= 5 && a[0] instanceof Number && "ui/tt/alch".equals(names.name(((Number) a[0]).intValue()))) {
+                double[] r = new double[4];
+                for (int i = 0; i < 4; i++)
+                    r[i] = a[i + 1] instanceof Number ? ((Number) a[i + 1]).doubleValue() / 10000.0 : 0;
+                return r;
+            }
+        }
+        /* inside: lists within lists (what a container holds) */
+        for (Object o : tt) {
+            if (!(o instanceof Object[]))
+                continue;
+            Object[] a = (Object[]) o;
+            for (Object x : a)
+                if (x instanceof Object[]) {
+                    double[] r = alchemy((Object[]) x, names, depth + 1);
+                    if (r != null)
+                        return r;
+                }
+        }
+        return null;
     }
 
     static int num(Object o) {
@@ -411,10 +554,15 @@ public final class Panels {
         Inv main = mainInv >= 0 ? copy(invs.get(mainInv)) : null;
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
-            if (w.invs.isEmpty() && w.bins.isEmpty())
+            if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
+            c.loose = w.loose;
+            for (Button b : w.buttons)
+                c.buttons.add(new Button(b.id, b.text));
+            for (Label l : w.labels)
+                c.labels.add(new Label(l.id, l.text));
             for (Inv v : w.invs)
                 c.invs.add(copy(v));
             for (Bin b : w.bins) {

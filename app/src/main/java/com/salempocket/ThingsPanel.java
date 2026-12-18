@@ -52,6 +52,11 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         super(ctx);
         listener = l;
         setOrientation(VERTICAL);
+        try {
+            ItemGrid.sort = Math.max(0, Math.min(ItemGrid.SORTS.length - 1, ctx.getSharedPreferences("view", Context.MODE_PRIVATE).getInt("sort", 0)));
+        } catch (RuntimeException e) {
+            ItemGrid.sort = 0;
+        }
         setBackground(Ui.box(ctx, Ui.alpha(Ui.PANEL, 248), Ui.LINE, 16));
         setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 8), Ui.dp(ctx, 10), Ui.dp(ctx, 8));
 
@@ -128,6 +133,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         tabs.removeAllViews();
         tab("inv", "Inventory" + count(view.inventory));
         for (Panels.Win w : view.windows) {
+            if (question(w))
+                continue; /* asked as a dialog instead */
             int n = 0;
             for (Panels.Inv i : w.invs)
                 n += i.items.size();
@@ -135,6 +142,11 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         }
         if (view.hasEquipment)
             tab("equ", "Equipment");
+    }
+
+    /** A window that only asks something (text and buttons): shown as a dialog, not a tab. */
+    static boolean question(Panels.Win w) {
+        return w.invs.isEmpty() && w.bins.isEmpty() && !w.buttons.isEmpty();
     }
 
     private static String count(Panels.Inv i) {
@@ -173,6 +185,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             }
             grid(view.inventory, holding);
             LinearLayout row = row();
+            row.addView(sortButton());
             Panels.Item pack = view.equipment.get(BACK);
             if (pack != null && backpackWindow() == null)
                 row.addView(small("Open backpack", v -> client.open(pack)));
@@ -188,7 +201,14 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 grid(inv, holding);
             for (Panels.Bin b : w.bins)
                 bin(b, holding);
+            for (Panels.Label l : w.labels)
+                if (l.text != null && !l.text.isEmpty())
+                    body.addView(Ui.label(ctx, l.text, 13, Ui.TEXT, false));
             LinearLayout row = row();
+            for (final Panels.Button b : w.buttons)
+                row.addView(small(b.text, v -> client.press(b)));
+            if (!w.invs.isEmpty())
+                row.addView(sortButton());
             if (!w.invs.isEmpty())
                 row.addView(small("Take everything", v -> {
                     for (Panels.Inv i : w.invs)
@@ -198,6 +218,19 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 row.addView(small("Close", v -> client.close(w)));
             body.addView(row);
         }
+    }
+
+    /** Chooses how the items are laid out on screen (the game's squares stay as they are). */
+    private Button sortButton() {
+        return small("Sort: " + ItemGrid.SORTS[ItemGrid.sort], v -> {
+            ItemGrid.sort = (ItemGrid.sort + 1) % ItemGrid.SORTS.length;
+            try {
+                getContext().getSharedPreferences("view", Context.MODE_PRIVATE).edit().putInt("sort", ItemGrid.sort).apply();
+            } catch (RuntimeException e) {
+                /* not kept: fine */
+            }
+            show(client, view);
+        });
     }
 
     private LinearLayout row() {
@@ -396,6 +429,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
         StringBuilder t = new StringBuilder(name);
         if (it.num >= 0)
             t.append(" \u00d7 ").append(it.num);
+        if (it.purity >= 0)
+            t.append(" \u00b7 Purity ").append(ItemGrid.purity(it.purity));
         for (String i : it.info)
             t.append(" \u00b7 ").append(i);
         selName.setText(t.toString());
@@ -415,7 +450,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             act("\u2026", false, () -> {
             });
         }
-        if (opens(name, client.world.resName(it.resId)) && (options == null || !hasOpen(options)))
+        /* a stack (bones, lard: a count on it) opens into its own little inventory too */
+        if ((opens(name, client.world.resName(it.resId)) || it.num > 1) && (options == null || !hasOpen(options)))
             act("Open", !holding, () -> client.open(it));
         if (anyOther)
             act(it.eq != null ? "Take off" : inContainer ? "Take" : "Move across", !holding && !opens(name, null), () -> client.transfer(it));
@@ -466,9 +502,12 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
     public void tapped(Panels.Inv inv, Coord square, Panels.Item item) {
         if (client == null || view == null)
             return;
-        if (view.hand != null)
-            client.place(inv.id, square);
-        else if (item != null)
+        if (view.hand != null) {
+            /* sorted on screen: the square tapped isn't the game's; put it on the item there, or in a free square */
+            Coord real = ItemGrid.sort == 0 ? square : item != null ? item.slot : inv.free();
+            if (real != null)
+                client.place(inv.id, real);
+        } else if (item != null)
             select(item);
         else if (selected >= 0) {
             deselect();

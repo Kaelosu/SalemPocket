@@ -12,6 +12,10 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import javax.microedition.khronos.egl.EGL10;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.egl.EGLDisplay;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,7 +53,7 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
         renderer = new GlRenderer(scene, painter, this);
         gl = new GLSurfaceView(ctx);
         gl.setEGLContextClientVersion(2);
-        gl.setEGLConfigChooser(8, 8, 8, 0, 16, 0);
+        gl.setEGLConfigChooser(new DepthChooser());
         gl.setPreserveEGLContextOnPause(true);
         gl.setRenderer(renderer);
         gl.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -258,6 +262,47 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
                     c.drawText(speech, x - tw / 2, ty, text);
                 }
             }
+        }
+    }
+
+    /**
+     * 8-bit colour with a 24-bit depth buffer if the phone has one, else 16-bit. With only 16 bits, surfaces close
+     * together (a hide on a drying frame, its two sides) fought over which is in front and showed lines.
+     */
+    static final class DepthChooser implements GLSurfaceView.EGLConfigChooser {
+        @Override
+        public EGLConfig chooseConfig(EGL10 egl, EGLDisplay display) {
+            for (int depth : new int[] {24, 16}) {
+                int[] spec = {EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, depth,
+                    EGL10.EGL_RENDERABLE_TYPE, 4 /* EGL_OPENGL_ES2_BIT */, EGL10.EGL_NONE};
+                int[] n = new int[1];
+                if (!egl.eglChooseConfig(display, spec, null, 0, n) || n[0] <= 0)
+                    continue;
+                EGLConfig[] cs = new EGLConfig[n[0]];
+                egl.eglChooseConfig(display, spec, cs, n[0], n);
+                /* the first with exactly 8-bit colour, no alpha, and at least this depth */
+                EGLConfig best = null;
+                for (EGLConfig c : cs) {
+                    int r = attr(egl, display, c, EGL10.EGL_RED_SIZE), g = attr(egl, display, c, EGL10.EGL_GREEN_SIZE),
+                        b = attr(egl, display, c, EGL10.EGL_BLUE_SIZE), a = attr(egl, display, c, EGL10.EGL_ALPHA_SIZE),
+                        d = attr(egl, display, c, EGL10.EGL_DEPTH_SIZE);
+                    if (r == 8 && g == 8 && b == 8 && d >= depth) {
+                        if (a == 0)
+                            return c;
+                        if (best == null)
+                            best = c;
+                    }
+                }
+                if (best != null)
+                    return best;
+                return cs[0];
+            }
+            throw new IllegalArgumentException("no OpenGL ES 2 configuration");
+        }
+
+        private static int attr(EGL10 egl, EGLDisplay d, EGLConfig c, int a) {
+            int[] v = new int[1];
+            return egl.eglGetConfigAttrib(d, c, a, v) ? v[0] : 0;
         }
     }
 }

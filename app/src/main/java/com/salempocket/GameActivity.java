@@ -55,7 +55,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private TextView armed, craftText, combatText;
     private LinearLayout craftIn, craftOut;
     private ActionsPanel actionsPanel;
-    private android.widget.ProgressBar craftProg;
+    private android.widget.ProgressBar craftProg, progBar;
+    private LinearLayout progBox;
+    private TextView progText;
     /** How far the "use" button reaches (game units: five tiles). */
     static final double USE_RANGE = 55;
 
@@ -200,7 +202,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             new AlertDialog.Builder(this).setTitle("Humours").setMessage(humours.details(c == null ? 0 : c.insanity()))
                 .setPositiveButton("Close", null).show();
         });
-        FrameLayout.LayoutParams hup = new FrameLayout.LayoutParams(Ui.dp(this, 112), Ui.dp(this, 58), Gravity.TOP | Gravity.LEFT);
+        FrameLayout.LayoutParams hup = new FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 62), Gravity.TOP | Gravity.LEFT);
         hup.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
         root.addView(humours, hup);
 
@@ -219,6 +221,24 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                                                                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         arp.setMargins(0, 0, 0, Ui.dp(this, 300));
         root.addView(armed, arp);
+
+        /* what you're doing takes a while (digging, picking, travelling): how far along, as the desktop's hourglass shows */
+        progBox = new LinearLayout(this);
+        progBox.setOrientation(LinearLayout.HORIZONTAL);
+        progBox.setGravity(Gravity.CENTER_VERTICAL);
+        progBox.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 230), Ui.ACCENT, 14));
+        progBox.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        progBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progBar.setMax(100);
+        progBox.addView(progBar, new LinearLayout.LayoutParams(Ui.dp(this, 140), Ui.dp(this, 10)));
+        progText = Ui.label(this, "", 14, Ui.TEXT, true);
+        progText.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        progBox.addView(progText);
+        progBox.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pgp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        pgp.setMargins(0, 0, 0, Ui.dp(this, 250));
+        root.addView(progBox, pgp);
 
         /* fighting: the attacks and moves, one tap each */
         combatBar = new LinearLayout(this);
@@ -706,9 +726,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         java.util.Set<Integer> now = new java.util.HashSet<Integer>();
         for (Panels.Win w : v.windows) {
             now.add(w.id);
+            if (ThingsPanel.question(w))
+                continue;
             if (!seenWindows.contains(w.id) && !w.invs.isEmpty() || !seenWindows.contains(w.id) && !w.bins.isEmpty())
                 fresh = true;
         }
+        question(c, v);
         seenWindows.retainAll(now);
         seenWindows.addAll(now);
         if (!panelsSeen) {
@@ -721,6 +744,60 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
         if (things.getVisibility() == View.VISIBLE)
             things.show(c, v);
+    }
+
+    /** The game asking something (a window of text and buttons: travelling to the colony capitol...): a dialog. */
+    private AlertDialog asking;
+    private int askingId = Integer.MIN_VALUE;
+    private String askingKey;
+
+    private void question(Client c, Panels.View v) {
+        Panels.Win q = null;
+        for (Panels.Win w : v.windows)
+            if (ThingsPanel.question(w))
+                q = w;
+        if (q == null) {
+            if (asking != null) {
+                asking.dismiss();
+                asking = null;
+            }
+            askingId = Integer.MIN_VALUE;
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        for (Panels.Label l : q.labels)
+            if (l.text != null && !l.text.isEmpty())
+                text.append(text.length() > 0 ? "\n" : "").append(l.text);
+        StringBuilder key = new StringBuilder(text);
+        for (Panels.Button b : q.buttons)
+            key.append('|').append(b.id).append(b.text);
+        if (asking != null && askingId == q.id && key.toString().equals(askingKey))
+            return;
+        if (asking != null)
+            asking.dismiss();
+        askingId = q.id;
+        askingKey = key.toString();
+        final Panels.Win w = q;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 4));
+        if (text.length() > 0)
+            box.addView(Ui.label(this, text.toString(), 15, Ui.TEXT, false));
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(ThingsPanel.caption(w)).setView(box).setCancelable(true);
+        asking = b.create();
+        for (final Panels.Button btn : w.buttons) {
+            android.widget.Button bb = Ui.button(this, btn.text, true);
+            bb.setOnClickListener(x -> {
+                c.press(btn);
+                if (asking != null)
+                    asking.dismiss();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
+            lp.setMargins(0, Ui.dp(this, 8), 0, 0);
+            box.addView(bb, lp);
+        }
+        asking.setOnCancelListener(x -> c.close(w));
+        asking.show();
     }
 
     private final java.util.Set<Integer> seenWindows = new java.util.HashSet<Integer>();
@@ -793,6 +870,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         if (c == null)
             return;
         humours.values = c.humours();
+        int pg = c.progress();
+        progBox.setVisibility(pg >= 0 && c.make() == null ? View.VISIBLE : View.GONE);
+        if (pg >= 0) {
+            progBar.setProgress(Math.min(100, pg));
+            progText.setText(pg + "%");
+        }
         humours.setVisibility(humours.values == null ? View.GONE : View.VISIBLE);
         humours.invalidate();
         /* speed */

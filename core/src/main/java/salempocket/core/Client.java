@@ -150,6 +150,7 @@ public final class Client implements Session.Listener {
         this.world = s.world;
         this.events = events;
         widgets.put(0, new Object[] {"root", -1});
+        panels.names = world::resName;
     }
 
     /* ---------------------------------------------------------------- what the app can do */
@@ -427,6 +428,12 @@ public final class Client implements Session.Listener {
     }
 
     /** Closes a container's window. */
+    /** Presses a button in a window (answers a question such as whether to travel). */
+    public synchronized void press(Panels.Button b) {
+        trace("press " + b.id + " \"" + b.text + "\"");
+        session.wdgmsg(b.id, "activate");
+    }
+
     public synchronized void close(Panels.Win w) {
         if (panels.isWindow(w.id) && w.id >= 0)
             session.wdgmsg(w.id, "close");
@@ -500,8 +507,10 @@ public final class Client implements Session.Listener {
             trace("widget " + id + " " + type + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)
                   + " couldn't be read", e);
         }
-        if (widgets.size() < 80 || t.equals("gameui") || t.equals("mapview") || t.equals("charlist"))
-            trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") ? " " + java.util.Arrays.deepToString(cargs) : ""));
+        if (widgets.size() < 80 || t.equals("gameui") || t.equals("mapview") || t.equals("charlist") || t.equals("wnd") || t.equals("inv")
+            || t.equals("btn") || t.equals("lbl") || (!t.equals("item") && !t.equals("sm") && widgets.size() < 400))
+            trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") || t.equals("wnd") || t.equals("btn") || t.equals("lbl") || t.equals("inv")
+                    ? " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs) : ""));
         switch (t) {
             case "charlist":
                 charlist = id;

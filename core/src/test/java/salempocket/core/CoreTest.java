@@ -570,6 +570,58 @@ public class CoreTest {
         System.out.println("G8. logging out");
         f.rel(57, wdgmsg(3, "err", "You are too tired."));
         check(waitFor(() -> said.contains("You are too tired."), 2000), "an error message shown");
+
+        System.out.println("G10. purity, a question with buttons, a stack's own inventory, inventories deep in windows, old object news");
+        f.rel(58, resid(40, "ui/tt/alch"),
+              newwdg(60, "item", 10, new Object[] {new Coord(3, 3)}, 21),
+              wdgmsg(60, "tt", new Object[] {30, "Carrot"}, new Object[] {40, 7525, 1000, 900, 575}),
+              newwdg(61, "wnd", 3, new Object[] {new Coord(50, 50)}, new Coord(200, 100), "Travel"),
+              newwdg(62, "lbl", 61, new Object[] {new Coord(0, 0)}, "Travel to the colony capitol?"),
+              newwdg(63, "btn", 61, new Object[] {new Coord(0, 20)}, 100, "Travel"),
+              newwdg(64, "inv", 3, new Object[] {new Coord(10, 10)}, new Coord(3, 1)),
+              newwdg(65, "cnt", 61, new Object[] {new Coord(0, 40)}),
+              newwdg(66, "inv", 65, new Object[] {new Coord(0, 0)}, new Coord(2, 1)));
+        /* seq 58-66 */
+        check(waitFor(() -> c.panels().windows.size() == 2, 2000), "two windows: the question and the stack's contents");
+        Panels.View v10 = c.panels();
+        Panels.Item pure = v10.inventory.at(new Coord(3, 3));
+        check(pure != null && Math.abs(pure.purity - 0.7525) < 1e-9 && pure.alchemy[3] == 0.0575, "its purity: 75.25%");
+        check(v10.inventory.at(new Coord(1, 0)).purity < 0, "a carrot with no elements has no purity");
+        Panels.Win q = null, loose = null;
+        for (Panels.Win w : v10.windows) {
+            if (w.id == 61)
+                q = w;
+            if (w.id == -64)
+                loose = w;
+        }
+        check(q != null && q.labels.size() == 1 && q.labels.get(0).text.startsWith("Travel to") && q.buttons.size() == 1
+              && q.buttons.get(0).text.equals("Travel") && q.invs.size() == 1 && q.invs.get(0).id == 66,
+              "the question: its text, its button, and the inventory inside a part of it");
+        check(loose != null && loose.loose && loose.invs.get(0).size.equals(new Coord(3, 1)), "an inventory in no window is shown as one");
+        c.press(q.buttons.get(0));
+        check(waitFor(() -> f.wdgmsgs().contains("63 activate []"), 2000), "pressing the button tells the server");
+        f.rel(67, wdgmsg(62, "set", "Off you go"));
+        check(waitFor(() -> {
+            for (Panels.Win w : c.panels().windows)
+                if (w.id == 61 && w.labels.get(0).text.equals("Off you go"))
+                    return true;
+            return false;
+        }, 2000), "a label's text changes");
+        f.rel(68, dst(61), dst(64));
+        check(waitFor(() -> c.panels().windows.isEmpty(), 2000), "both go away");
+        for (int[] fa : new int[][] {{5, 16384}, {3, 0}}) {
+            Msg m = new Msg(Session.MSG_OBJDATA);
+            m.adduint8(0).adduint32(903).addint32(fa[0]);
+            m.adduint8(Session.OD_MOVE).addcoord(new Coord(1460, 1480)).adduint16(fa[1]);
+            m.adduint8(Session.OD_END);
+            byte[] mb = new byte[m.blob.length + 1];
+            mb[0] = (byte) m.type;
+            System.arraycopy(m.blob, 0, mb, 1, m.blob.length);
+            f.send(mb);
+            Thread.sleep(150);
+        }
+        World.Gob g903 = s.world.gob(903);
+        check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();
         check(waitFor(() -> !f.of(Session.MSG_CLOSE).isEmpty(), 3000), "the server is told");
         f.sk.close();

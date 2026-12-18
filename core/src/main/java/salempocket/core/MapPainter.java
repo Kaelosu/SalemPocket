@@ -383,7 +383,7 @@ public final class MapPainter {
 
     /** The grids a chunk's picture depends on (its own and the neighbours, for blends at the edges) and its detail. */
     static long chunkBase(World world, World.Grid grid, int det) {
-        long b = det;
+        long b = det * 31L + world.tilemapSeq;
         for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++) {
                 World.Grid n = dx == 0 && dy == 0 ? grid : world.grid(new Coord(grid.gc.x + dx, grid.gc.y + dy));
@@ -416,7 +416,7 @@ public final class MapPainter {
                 if (!asked[t]) {
                     asked[t] = true;
                     byNum[t] = tileRes(ts.world, t);
-                    if (byNum[t] == null && looks.failure(ts.world.tileset(t)) == null)
+                    if (byNum[t] == null && missing(ts.world.tileset(t)))
                         complete = false;
                 }
                 Res r = byNum[t];
@@ -448,7 +448,7 @@ public final class MapPainter {
                     if (!asked[i]) {
                         asked[i] = true;
                         byNum[i] = tileRes(ts.world, i);
-                        if (byNum[i] == null && looks.failure(ts.world.tileset(i)) == null)
+                        if (byNum[i] == null && missing(ts.world.tileset(i)))
                             complete = false;
                     }
                     Res ri = byNum[i];
@@ -511,6 +511,15 @@ public final class MapPainter {
     /** Draws chunk (kx, ky)'s ground picture, CHUNK x CHUNK tiles at `det` pixels each; false if textures are missing. */
     public boolean paintChunk(Gfx g, World world, int kx, int ky, int det) {
         return drawChunk(g, new Tiles(world), kx * CHUNK, ky * CHUNK, det);
+    }
+
+    /**
+     * Whether a tile type's look is still on its way. A type the server hasn't named yet isn't: the chunk's stamp
+     * changes when it does. (Counting it made every chunk "incomplete" for good, so the whole world was painted
+     * again each time any download finished, action icons included.)
+     */
+    private boolean missing(String tileset) {
+        return tileset != null && looks.failure(tileset) == null;
     }
 
     Res tileRes(World world, int t) {

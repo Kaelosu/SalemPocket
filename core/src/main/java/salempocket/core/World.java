@@ -149,6 +149,8 @@ public final class World {
     private final Map<Coord, long[]> requests = new HashMap<Coord, long[]>();
     private final String[] tilesets = new String[256];
     private final int[] tilesetVers = new int[256];
+    /** Goes up whenever the server names tile types (so ground painted before that is painted again). */
+    public volatile int tilemapSeq;
     private final Map<Integer, Integer> resVers = new HashMap<Integer, Integer>();
     private int gridSeq;
     private final Map<Integer, String> resNames = new HashMap<Integer, String>();
@@ -193,6 +195,11 @@ public final class World {
         return g.tile(tx - g.gc.x * GRID, ty - g.gc.y * GRID);
     }
 
+    /** The object itself, not a copy (for tests, holding the lock). */
+    Gob live(long id) {
+        return gobs.get(id);
+    }
+
     public synchronized Gob gob(long id) {
         Gob g = gobs.get(id);
         return g == null ? null : g.copy();
@@ -223,6 +230,7 @@ public final class World {
             tilesetVers[id] = m.uint16();
             tilesets[id] = name;
         }
+        tilemapSeq++;
         version++;
     }
 
@@ -416,7 +424,12 @@ public final class World {
             }
             g = new Gob(id, frame);
             gobs.put(id, g);
+            return g;
         }
+        /* a change the object has already had (the server sends some again, and they can come late): an old
+         * position or facing must not undo a newer one */
+        if (g.frame >= frame)
+            return null;
         return g;
     }
 
