@@ -179,6 +179,12 @@ public final class Scene3 {
         /** What its picture depends on ({@link MapPainter#chunkStamp}); a new value means paint it again. */
         public final long stamp;
 
+        /** Its cliffs' rock walls (drawn like objects' parts). */
+        public List<Part> cliffs = java.util.Collections.emptyList();
+        /** Whether everything it is made from was here (else it is made again when more arrives), and when it was made. */
+        boolean complete = true;
+        int gen;
+
         Ground(int kx, int ky, Model.Geom geom, short[] idx, long stamp) {
             this.kx = kx;
             this.ky = ky;
@@ -731,9 +737,10 @@ public final class Scene3 {
                     continue;
                 Long key = ((long) kx << 32) | (ky & 0xffffffffL);
                 Ground gr = grounds.get(key);
-                if (gr == null || gr.stamp != stamp)
+                if (gr == null || gr.stamp != stamp || (!gr.complete && gr.gen != looks.generation))
                     grounds.put(key, gr = groundMesh(kx, ky, stamp));
                 f.ground.add(gr);
+                f.solid.addAll(gr.cliffs);
                 f.solid.addAll(walls(key, kx, ky, stamp));
             }
     }
@@ -909,11 +916,74 @@ public final class Scene3 {
         return w.parts;
     }
 
-    /** A chunk's height mesh: a vertex at every tile corner, texture coordinates over its picture. */
+    /* ---------------------------------------------------------------- cliffs */
+
+    static final String[] RIDGE_WALLS = {"gfx/tiles/ridges/soil1", "gfx/tiles/ridges/soil-cl1", "gfx/tiles/ridges/soil-cr1"};
+
+    /** For each tile type: its cliff break height if it is ridge ground (the desktop's RidgeTile), 0 if not, -1 unknown. */
+    private final Map<String, Integer> ridgeBreaks = new HashMap<String, Integer>();
+
+    /** A tile resource's cliff break height: tiles whose code is a "gfx/tiles/ridges/..." factory break at 12. */
+    static int ridgeBreak(Res r) {
+        List<byte[]> ce = r.raw.get("codeentry");
+        if (ce == null)
+            return 0;
+        byte[] pat = "gfx/tiles/ridges/".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        for (byte[] c : ce)
+            if (indexOf(c, pat, 0) >= 0)
+                return 12;
+        return 0;
+    }
+
+    private int ridgeOf(int t) {
+        String n = world.tileset(t);
+        if (n == null)
+            return 0;
+        Integer h = ridgeBreaks.get(n);
+        if (h != null)
+            return h;
+        Res r = tileLook(t);
+        if (r == null)
+            return looks.failure(n) != null ? 0 : -1;
+        ridgeBreaks.put(n, h = ridgeBreak(r));
+        return h;
+    }
+
+    /** A chunk's ground: a height mesh (a vertex at every tile corner, texture coordinates over its picture), with
+     *  cliffs cut in where ridge ground drops steeply, and their rock walls. */
     private Ground groundMesh(int kx, int ky, long stamp) {
-        int c = MapPainter.CHUNK, n = c + 1;
-        int tx0 = kx * c, ty0 = ky * c;
-        float[] pos = new float[n * n * 3], nrm = new float[n * n * 3], uv = new float[n * n * 2];
+        final int c = MapPainter.CHUNK, n = c + 1;
+        final int tx0 = kx * c, ty0 = ky * c;
+        final MapPainter.Tiles ts = new MapPainter.Tiles(world);
+        final boolean[] complete = {true};
+        /* the tiles' kinds, with a margin of one (cliffs look at their neighbours) */
+        final int[][] kind = new int[c + 2][c + 2];
+        for (int y = -1; y <= c; y++)
+            for (int x = -1; x <= c; x++) {
+                int t = ts.num(tx0 + x, ty0 + y);
+                int k = t < 0 ? 0 : ridgeOf(t);
+                if (k < 0) {
+                    complete[0] = false;
+                    k = 0;
+                }
+                kind[y + 1][x + 1] = k;
+            }
+        Ridges.Map rm = new Ridges.Map() {
+            @Override
+            public int z(int tx, int ty) {
+                return tileZ(tx, ty);
+            }
+
+            @Override
+            public boolean ridge(int tx, int ty) {
+                int x = tx - tx0 + 1, y = ty - ty0 + 1;
+                if (x >= 0 && y >= 0 && x < c + 2 && y < c + 2)
+                    return kind[y][x] > 0;
+                int t = ts.num(tx, ty);
+                return t >= 0 && ridgeOf(t) > 0;
+            }
+        };
+        float[] pos0 = new float[n * n * 3], nrm0 = new float[n * n * 3], uv0 = new float[n * n * 2];
         int[][] z = new int[n + 2][n + 2];
         for (int y = -1; y <= n; y++)
             for (int x = -1; x <= n; x++)
@@ -921,32 +991,129 @@ public final class Scene3 {
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++) {
                 int v = y * n + x;
-                pos[v * 3] = (tx0 + x) * World.TILE;
-                pos[v * 3 + 1] = -(ty0 + y) * World.TILE;
-                pos[v * 3 + 2] = z[y + 1][x + 1];
+                pos0[v * 3] = (tx0 + x) * World.TILE;
+                pos0[v * 3 + 1] = -(ty0 + y) * World.TILE;
+                pos0[v * 3 + 2] = z[y + 1][x + 1];
                 /* the slope from the neighbours (y turned round) */
                 float dx = (z[y + 1][x + 2] - z[y + 1][x]) / (2f * World.TILE), dy = -(z[y + 2][x + 1] - z[y][x + 1]) / (2f * World.TILE);
                 float l = (float) Math.sqrt(dx * dx + dy * dy + 1);
-                nrm[v * 3] = -dx / l;
-                nrm[v * 3 + 1] = -dy / l;
-                nrm[v * 3 + 2] = 1 / l;
-                uv[v * 2] = (float) x / c;
-                uv[v * 2 + 1] = (float) y / c;
+                nrm0[v * 3] = -dx / l;
+                nrm0[v * 3 + 1] = -dy / l;
+                nrm0[v * 3 + 2] = 1 / l;
+                uv0[v * 2] = (float) x / c;
+                uv0[v * 2 + 1] = (float) y / c;
             }
-        short[] idx = new short[c * c * 6];
-        int k = 0;
+        /* extra vertices for cliff pieces, and the walls */
+        final List<float[]> extra = new ArrayList<float[]>();
+        final List<Short> idx = new ArrayList<Short>(c * c * 6);
+        final List<Object[]> wallList = new ArrayList<Object[]>();
+        Ridges.Out out = new Ridges.Out() {
+            @Override
+            public void plane(float[][] poly) {
+                int first = n * n + extra.size();
+                /* a flat piece: one normal for it (up-facing) */
+                float[] a = poly[0], b = poly[1], d = poly[poly.length - 1];
+                float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+                float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (l < 1e-6f) {
+                    nx = 0;
+                    ny = 0;
+                    nz = 1;
+                    l = 1;
+                }
+                if (nz < 0) {
+                    nx = -nx;
+                    ny = -ny;
+                    nz = -nz;
+                }
+                for (float[] p : poly)
+                    extra.add(new float[] {p[0], p[1], p[2], nx / l, ny / l, nz / l, (p[0] / World.TILE - tx0) / c, (-p[1] / World.TILE - ty0) / c});
+                Ridges.fan(idx, first, poly.length);
+            }
+
+            @Override
+            public void wall(float[] ul, float[] bl, float[] br, float[] ur, int k, float w) {
+                wallList.add(new Object[] {ul.clone(), bl.clone(), br.clone(), ur.clone(), k, w});
+            }
+        };
         for (int y = 0; y < c; y++)
             for (int x = 0; x < c; x++) {
-                short a = (short) (y * n + x), b = (short) (y * n + x + 1), d = (short) ((y + 1) * n + x), e = (short) ((y + 1) * n + x + 1);
+                int brk = kind[y + 1][x + 1];
+                if (brk > 0 && Ridges.lay(rm, tx0 + x, ty0 + y, brk, out))
+                    continue;
+                int a = y * n + x, b = y * n + x + 1, d = (y + 1) * n + x, e = (y + 1) * n + x + 1;
                 /* counter-clockwise seen from above (y is turned round) */
-                idx[k++] = a;
-                idx[k++] = d;
-                idx[k++] = b;
-                idx[k++] = b;
-                idx[k++] = d;
-                idx[k++] = e;
+                idx.add((short) a);
+                idx.add((short) d);
+                idx.add((short) b);
+                idx.add((short) b);
+                idx.add((short) d);
+                idx.add((short) e);
             }
-        return new Ground(kx, ky, new Model.Geom(n * n, pos, nrm, uv), idx, stamp);
+        int nv = n * n + extra.size();
+        float[] pos = java.util.Arrays.copyOf(pos0, nv * 3), nrm = java.util.Arrays.copyOf(nrm0, nv * 3), uv = java.util.Arrays.copyOf(uv0, nv * 2);
+        for (int i = 0; i < extra.size(); i++) {
+            float[] v = extra.get(i);
+            int o = n * n + i;
+            System.arraycopy(v, 0, pos, o * 3, 3);
+            System.arraycopy(v, 3, nrm, o * 3, 3);
+            uv[o * 2] = v[6];
+            uv[o * 2 + 1] = v[7];
+        }
+        short[] ix = new short[idx.size()];
+        for (int i = 0; i < ix.length; i++)
+            ix[i] = idx.get(i);
+        Ground g = new Ground(kx, ky, new Model.Geom(nv, pos, nrm, uv), ix, stamp);
+        g.cliffs = cliffWalls(wallList, complete);
+        g.complete = complete[0];
+        g.gen = looks.generation;
+        return g;
+    }
+
+    /** The rock walls, one mesh per wall model (straight, corners), from the cliff pieces' places. */
+    private List<Part> cliffWalls(List<Object[]> walls, boolean[] complete) {
+        if (walls.isEmpty())
+            return java.util.Collections.emptyList();
+        List<Part> parts = new ArrayList<Part>();
+        for (int k = 0; k < RIDGE_WALLS.length; k++) {
+            int count = 0;
+            for (Object[] w : walls)
+                if ((Integer) w[4] == k)
+                    count++;
+            if (count == 0)
+                continue;
+            Res r = looks.get(RIDGE_WALLS[k]);
+            Model m = r == null ? null : Model.of(r);
+            if (m == null || m.meshes.isEmpty()) {
+                if (looks.failure(RIDGE_WALLS[k]) == null)
+                    complete[0] = false;
+                continue;
+            }
+            int nv = m.nv * count;
+            if (nv > 32000)
+                continue;
+            float[] pos = new float[nv * 3], nrm = new float[nv * 3], uv = new float[nv * 2];
+            int at = 0, inst = 0;
+            int[] base = new int[count];
+            for (Object[] w : walls) {
+                if ((Integer) w[4] != k)
+                    continue;
+                base[inst++] = at;
+                int nx = Ridges.makewall(m, (float[]) w[0], (float[]) w[1], (float[]) w[2], (float[]) w[3], (Float) w[5], pos, nrm, uv, at);
+                at = nx == at ? at + m.nv : nx; /* a wall with no width: its vertices stay at 0, unused */
+            }
+            Model.Geom geom = new Model.Geom(nv, pos, nrm, uv);
+            for (Model.Mesh me : m.meshes) {
+                short[] ix = new short[me.idx.length * count];
+                for (int i = 0; i < count; i++)
+                    for (int j = 0; j < me.idx.length; j++)
+                        ix[i * me.idx.length + j] = (short) (me.idx[j] + base[i]);
+                Model.Mat mat = me.mat != null ? me.mat : new Model.Mat(-1);
+                parts.add(new Part(geom, ix, mat, r, M4.id(), 0));
+            }
+        }
+        return parts;
     }
 
     /* ---------------------------------------------------------------- textures */

@@ -354,7 +354,8 @@ public class Test3D {
                         realOnes++;
                     }
                 }
-                for (String n : new String[] {"gfx/tiles/grass", "gfx/tiles/water", "gfx/tiles/beach", "gfx/tiles/mine-iron", "gfx/tiles/mountain"}) {
+                for (String n : new String[] {"gfx/tiles/grass", "gfx/tiles/water", "gfx/tiles/beach", "gfx/tiles/mine-iron", "gfx/tiles/mountain",
+                    "gfx/tiles/ridges/soil1", "gfx/tiles/ridges/soil-cl1", "gfx/tiles/ridges/soil-cr1", "gfx/tiles/dirt"}) {
                     File fl = new File(rd, n + ".res");
                     if (fl.isFile())
                         CoreTest.served.put(n, Files.readAllBytes(fl.toPath()));
@@ -636,6 +637,53 @@ public class Test3D {
             Soft ws = new Soft(720, 1280);
             ws.draw(ms, ms.build(-1, System.currentTimeMillis()), mp);
             ImageIO.write(ws.img, "PNG", new File(dir, "mine.png"));
+        }
+        if (CoreTest.served.containsKey("gfx/tiles/ridges/soil1") && CoreTest.served.containsKey("gfx/tiles/dirt")) {
+            System.out.println("D8. cliffs: ridge ground steps where it drops, with rock walls between, as the desktop draws it");
+            check(Scene3.ridgeBreak(Res.parse("gfx/tiles/dirt", CoreTest.served.get("gfx/tiles/dirt"))) == 12, "dirt is ridge ground, breaking at 12");
+            World cw = new World();
+            World.Grid cg = new World.Grid(new Coord(0, 0));
+            /* a plateau 33 high: x >= 20 and y < 30, with a corner; the rest low */
+            for (int y = 0; y < World.GRID; y++)
+                for (int x = 0; x < World.GRID; x++) {
+                    cg.tiles[x + y * World.GRID] = 0;
+                    cg.z[x + y * World.GRID] = (x >= 20 && y < 30) ? 33 : 0;
+                }
+            cw.putGrid(cg);
+            cw.tilemap(new Msg(0, new Msg(0).adduint8(0).addstring("gfx/tiles/dirt").adduint16(1).blob));
+            MapPainter cp = new MapPainter();
+            cp.looks = looks;
+            cp.cliffRock = false;
+            cp.bakeLight = false;
+            Scene3 cs = new Scene3(cw, looks, cp);
+            cs.w = 720;
+            cs.h = 1280;
+            cs.cx = 20 * World.TILE;
+            cs.cy = 28 * World.TILE;
+            cs.updateCamera();
+            int wallTris = 0;
+            Scene3.Frame cf = null;
+            for (int k = 0; k < 40; k++) {
+                cf = cs.build(-1, System.currentTimeMillis());
+                wallTris = 0;
+                for (Scene3.Part p : cf.solid)
+                    if (p.gob == 0)
+                        wallTris += p.idx.length / 3;
+                if (wallTris > 0 && k > 2)
+                    break;
+                looks.idle(500);
+            }
+            check(wallTris > 1000, "rock walls stand along the cliff: " + wallTris + " triangles");
+            float top = cs.height(25 * World.TILE, 10 * World.TILE), low = cs.height(10 * World.TILE, 10 * World.TILE);
+            check(top == 33 && low == 0, "the plateau and the low ground keep their heights");
+            Soft csf = new Soft(720, 1280);
+            csf.draw(cs, cf, cp);
+            ImageIO.write(csf.img, "PNG", new File(dir, "cliffs.png"));
+            cs.angle = Scene3.DEFANGLE + (float) Math.PI;
+            cs.updateCamera();
+            csf = new Soft(720, 1280);
+            csf.draw(cs, cs.build(-1, System.currentTimeMillis()), cp);
+            ImageIO.write(csf.img, "PNG", new File(dir, "cliffs-turned.png"));
         }
         looks.close();
     }

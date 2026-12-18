@@ -49,6 +49,8 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
         density = ctx.getResources().getDisplayMetrics().density;
         MapPainter painter = new MapPainter();
         painter.looks = App.get().looks;
+        painter.cliffRock = false; /* cliffs are cut into the ground with rock walls, as on the desktop */
+        painter.bakeLight = false; /* and the 3D view lights slopes itself (shaded twice, cliff tops showed pale) */
         scene = new Scene3(world, App.get().looks, painter);
         renderer = new GlRenderer(scene, painter, this);
         gl = new GLSurfaceView(ctx);

@@ -310,6 +310,10 @@ public final class MapPainter {
 
     /** A height difference across one tile at least this big is a cliff (game units; a tile is 11 wide). */
     public static final int CLIFF = 16;
+    /** Steep ground painted as rock (the flat map); the 3D view stands real cliff walls up instead. */
+    public boolean cliffRock = true;
+    /** Slopes shaded into the picture (the flat map); the 3D view lights its ground itself. */
+    public boolean bakeLight = true;
     /** The texture cliffs are painted with. */
     static final String ROCK = "gfx/tiles/mountain";
 
@@ -463,7 +467,7 @@ public final class MapPainter {
                 /* a cliff: the ground drops more than a tile's worth here: painted as rock, not stretched grass */
                 int z0 = ts.z(tx, ty, 0), z1 = ts.z(tx + 1, ty, z0), z2 = ts.z(tx, ty + 1, z0), z3 = ts.z(tx + 1, ty + 1, z0);
                 int drop = Math.max(Math.max(z0, z1), Math.max(z2, z3)) - Math.min(Math.min(z0, z1), Math.min(z2, z3));
-                if (drop >= CLIFF) {
+                if (cliffRock && drop >= CLIFF) {
                     Res rock = looks.get(ROCK);
                     Res.Tile rt = rock == null ? null : rock.ground(Res.hash(tx, ty, 77));
                     if (rock == null && looks.failure(ROCK) == null)
@@ -480,7 +484,7 @@ public final class MapPainter {
                 int tint = waterTint(ts.world.tileset(t));
                 if (tint != 0)
                     g.rect(x, y, det, det, tint);
-                double f = ts.light(tx, ty);
+                double f = bakeLight ? ts.light(tx, ty) : 1;
                 if (f < 0.99)
                     g.rect(x, y, det, det, ((int) ((1 - f) * 255) << 24));
                 else if (f > 1.01)
