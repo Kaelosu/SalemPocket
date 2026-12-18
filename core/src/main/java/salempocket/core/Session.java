@@ -42,6 +42,10 @@ public final class Session {
 
         void destroyWidget(int id);
 
+        /** A sound to play: its resource id, volume and speed (1 normal). */
+        default void sound(int resId, double vol, double speed) {
+        }
+
         /** The session ended: error is 0 for a normal end, else one of ERRORS' numbers. */
         void closed(int error);
     }
@@ -333,6 +337,12 @@ public final class Session {
             case Msg.RMSG_CATTR:
                 world.cattr(m);
                 break;
+            case Msg.RMSG_SFX: {
+                int resid = m.uint16();
+                double vol = m.uint16() / 256.0, spd = m.uint16() / 256.0;
+                deliver(new Object[] {"sfx", resid, vol, spd});
+                break;
+            }
             case Msg.RMSG_BUFF:
                 world.buff(m);
                 break;
@@ -361,6 +371,9 @@ public final class Session {
                 break;
             case "msg":
                 l.widgetMessage((Integer) e[1], (String) e[2], (Object[]) e[3]);
+                break;
+            case "sfx":
+                l.sound((Integer) e[1], (Double) e[2], (Double) e[3]);
                 break;
             default:
                 l.destroyWidget((Integer) e[1]);
@@ -562,8 +575,13 @@ public final class Session {
                                 java.util.Map<Integer, Object[]> ol = new java.util.HashMap<Integer, Object[]>(g.overlays);
                                 if (resid == 65535)
                                     ol.remove(olid);
-                                else if (!ol.containsKey(olid) || (Integer) ol.get(olid)[0] != resid)
+                                else if (!ol.containsKey(olid) || (Integer) ol.get(olid)[0] != resid) {
                                     ol.put(olid, new Object[] {resid, sdt, now});
+                                    /* a sound put on a thing (a swing's whoosh, a tool's knock): played as it comes */
+                                    String rn = w.resName(resid);
+                                    if (rn != null && rn.startsWith("sfx/"))
+                                        deliver(new Object[] {"sfx", resid, 1.0, 1.0});
+                                }
                                 g.overlays = ol;
                                 g.looks++;
                             }

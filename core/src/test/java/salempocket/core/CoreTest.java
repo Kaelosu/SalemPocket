@@ -309,6 +309,7 @@ public class CoreTest {
         Fake f = new Fake();
         final List<List<String>> charLists = new CopyOnWriteArrayList<List<String>>();
         final List<String> said = new CopyOnWriteArrayList<String>();
+        final List<String> soundsHeard = new CopyOnWriteArrayList<String>();
         final boolean[] inGame = {false};
         final int[] panelNews = {0}, statusNews = {0};
         final List<String> menus = new CopyOnWriteArrayList<String>();
@@ -343,6 +344,10 @@ public class CoreTest {
 
             public void itemOptions(int item, List<String> options) {
                 menus.add("options of " + item + ": " + String.join("|", options));
+            }
+
+            public void sound(String res, double vol, double speed) {
+                soundsHeard.add(res);
             }
         };
         byte[] cookie = new byte[32];
@@ -693,7 +698,7 @@ public class CoreTest {
               wdgmsg(97, "tt", new Object[] {42}, new Object[] {44, "Made from Wheat"}),
               newwdg(98, "item", 10, new Object[] {new Coord(3, 2)}, 21),
               wdgmsg(98, "tt", new Object[] {43, "Lucky Carrot"}, new Object[] {44, "gfx/invobjs/carrot"}));
-        /* seq 82-103 */
+        /* seq 82-102 */
         check(waitFor(() -> c.chats().size() == 2 && c.chats().get(1).lines.size() == 1, 2000), "two chat channels");
         List<Client.Chat> chs = c.chats();
         check(chs.get(0).name.equals("Area Chat") && chs.get(0).lines.get(0)[0].equals("Abigail") && chs.get(0).lines.get(0)[1].equals("Hello there"),
@@ -723,6 +728,24 @@ public class CoreTest {
         check(plain != null && plain.name == null && plain.info.equals(Arrays.asList("Made from Wheat")),
               "an ordinary item: no name of its own (its resource's is used), its lines kept: " + (plain == null ? null : plain.name + " " + plain.info));
         check(c.panels().inventory.at(new Coord(3, 2)).info.isEmpty(), "resource names aren't shown as lines");
+        System.out.println("G16. naming your colonist (a text box in a window), the game's hints, sounds");
+        f.rel(103, newwdg(110, "wnd", 0, new Object[] {new Coord(200, 100)}, new Coord(0, 0), "Change Name"),
+              newwdg(111, "lbl", 110, new Object[] {new Coord(0, 0)}, "What's your name, pilgrim?"),
+              newwdg(112, "text", 110, new Object[] {new Coord(0, 20)}, new Coord(200, 20), ""),
+              newwdg(113, "ui/gamehint:27", 3, new Object[] {"misc", new Coord(0, 0)}, "Give the Captain your name."),
+              resid(45, "sfx/hit"), new Msg(Msg.RMSG_SFX).adduint16(45).adduint16(256).adduint16(256));
+        /* seq 103-108 */
+        check(waitFor(() -> "Give the Captain your name.".equals(c.hint()), 2000), "the game's hint");
+        Panels.Win nmw = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 110)
+                nmw = w;
+        check(nmw != null && nmw.inputs.size() == 1 && nmw.labels.get(0).text.startsWith("What's your name"), "the name window: its question and its box");
+        c.submit(nmw.inputs.get(0), "Kay");
+        check(waitFor(() -> f.wdgmsgs().contains("112 activate [Kay]"), 2000), "the name sent");
+        check(waitFor(() -> soundsHeard.contains("sfx/hit"), 2000), "a sound to play: " + soundsHeard);
+        f.rel(109, wdgmsg(113, "rm"));
+        check(waitFor(() -> c.hint() == null, 2000), "the hint goes");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

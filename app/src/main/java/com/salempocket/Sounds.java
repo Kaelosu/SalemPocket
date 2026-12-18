@@ -1,0 +1,102 @@
+package com.salempocket;
+
+import android.media.AudioAttributes;
+import android.media.SoundPool;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import salempocket.core.Res;
+
+/**
+ * The game's sounds: each sound resource's Ogg Vorbis clips written to the app's cache once, loaded into a SoundPool,
+ * and played (one of a resource's clips at random, as the desktop does). A sound whose resource isn't here yet is
+ * tried again for a little while; one that comes too late isn't played.
+ */
+final class Sounds {
+    private final SoundPool pool;
+    private final File dir;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Random rnd = new Random();
+    /** Clips loaded: resource name -> pool ids and volumes. */
+    private final Map<String, int[]> loaded = new HashMap<String, int[]>();
+    private final Map<String, float[]> vols = new HashMap<String, float[]>();
+    /** Pool ids that finished loading, and plays waiting for theirs. */
+    private final java.util.Set<Integer> ready = new java.util.HashSet<Integer>();
+    private final Map<Integer, float[]> waiting = new HashMap<Integer, float[]>();
+    boolean on = true;
+    float volume = 0.8f;
+
+    Sounds(File cacheDir) {
+        dir = new File(cacheDir, "sfx");
+        dir.mkdirs();
+        pool = new SoundPool.Builder().setMaxStreams(8)
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .build();
+        pool.setOnLoadCompleteListener((p, id, status) -> {
+            if (status != 0)
+                return;
+            ready.add(id);
+            float[] w = waiting.remove(id);
+            if (w != null)
+                p.play(id, w[0], w[0], 1, 0, w[1]);
+        });
+    }
+
+    /** Plays a sound resource (on the main thread). */
+    void play(String res, double vol, double speed) {
+        if (!on || res == null)
+            return;
+        play(res, (float) vol, (float) speed, System.currentTimeMillis() + 1500);
+    }
+
+    private void play(final String res, final float vol, final float speed, final long until) {
+        int[] ids = loaded.get(res);
+        if (ids == null) {
+            Res r = App.get().looks.get(res);
+            if (r == null) {
+                /* on its way: a moment more, then give up (a late sound is worse than none) */
+                if (System.currentTimeMillis() < until && App.get().looks.failure(res) == null)
+                    main.postDelayed(() -> play(res, vol, speed, until), 150);
+                return;
+            }
+            List<Object[]> clips = r.sounds();
+            ids = new int[clips.size()];
+            float[] vs = new float[clips.size()];
+            for (int i = 0; i < clips.size(); i++) {
+                try {
+                    File f = new File(dir, res.replace('/', '_') + "-" + i + ".ogg");
+                    if (!f.isFile()) {
+                        FileOutputStream o = new FileOutputStream(f);
+                        o.write((byte[]) clips.get(i)[0]);
+                        o.close();
+                    }
+                    ids[i] = pool.load(f.getPath(), 1);
+                    vs[i] = (float) (double) (Double) clips.get(i)[1];
+                } catch (Exception e) {
+                    ids[i] = 0;
+                }
+            }
+            loaded.put(res, ids);
+            vols.put(res, vs);
+        }
+        if (ids.length == 0)
+            return;
+        int k = rnd.nextInt(ids.length);
+        int id = ids[k];
+        if (id == 0)
+            return;
+        float v = Math.max(0, Math.min(1, vol * vols.get(res)[k] * volume));
+        float rate = Math.max(0.5f, Math.min(2f, speed <= 0 ? 1 : speed));
+        if (ready.contains(id))
+            pool.play(id, v, v, 1, 0, rate);
+        else
+            waiting.put(id, new float[] {v, rate});
+    }
+}

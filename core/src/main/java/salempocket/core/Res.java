@@ -124,7 +124,7 @@ public final class Res {
     volatile Object model;
 
     static final java.util.Set<String> MODEL_LAYERS = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "vbuf", "mesh", "mat", "mat2", "tex", "skel", "skan", "boneoff", "neg", "code", "codeentry", "rlink"));
+        "vbuf", "mesh", "mat", "mat2", "tex", "skel", "skan", "boneoff", "neg", "code", "codeentry", "rlink", "audio", "audio2"));
 
     @SuppressWarnings("unchecked")
     private Res(String name, int version, List<Image> images, List<Tile> tiles, String tooltip, List<String> layers,
@@ -158,6 +158,34 @@ public final class Res {
     /** Whether this resource holds a 3D model (or a link to one). */
     /** The file's size (what keeping it in memory costs, roughly). */
     public int bytes;
+
+    /** Its sounds: Ogg Vorbis data of each "audio" / "audio2" layer (one is picked at random to play), with volumes. */
+    public List<Object[]> sounds() {
+        List<Object[]> l = new ArrayList<Object[]>();
+        List<byte[]> a = raw.get("audio");
+        if (a != null)
+            for (byte[] b : a)
+                l.add(new Object[] {b, 1.0});
+        List<byte[]> a2 = raw.get("audio2");
+        if (a2 != null)
+            for (byte[] b : a2) {
+                int ver = b.length > 0 ? b[0] : 0;
+                if (ver != 1 && ver != 2)
+                    continue;
+                int o = 1;
+                while (o < b.length && b[o] != 0)
+                    o++;
+                o++;
+                double vol = 1.0;
+                if (ver == 2 && o + 1 < b.length) {
+                    vol = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8)) / 1000.0;
+                    o += 2;
+                }
+                if (o < b.length)
+                    l.add(new Object[] {java.util.Arrays.copyOfRange(b, o, b.length), vol});
+            }
+        return l;
+    }
 
     public boolean is3d() {
         /* a texture-only resource counts too: clothes, skins and hair colours are textures laid over a body's mesh */

@@ -121,4 +121,20 @@ public class App extends Application implements Client.Events {
                 s.chat(channel, from, text, notice);
         });
     }
+
+    private Sounds sounds;
+
+    /** The game's sounds (made on first use). */
+    Sounds sounds() {
+        if (sounds == null) {
+            sounds = new Sounds(getCacheDir());
+            sounds.on = getSharedPreferences("view", MODE_PRIVATE).getBoolean("sound", true);
+        }
+        return sounds;
+    }
+
+    @Override
+    public void sound(final String res, final double vol, final double speed) {
+        main.post(() -> sounds().play(res, vol, speed));
+    }
 }

@@ -121,6 +121,7 @@ public final class Panels {
         public final List<Label> labels = new ArrayList<Label>();
         public final List<Shop> shops = new ArrayList<Shop>();
         public final List<Meter> meters = new ArrayList<Meter>();
+        public final List<Input> inputs = new ArrayList<Input>();
         /** For a window the app made (no window of the game's): the widget its things are in, to close; else -1. */
         public int holder = -1;
         /** Text it shows (an NPC's words, a record's lines), oldest first; and an NPC's answers to choose from. */
@@ -205,6 +206,17 @@ public final class Panels {
         }
     }
 
+    /** A box to type in, in a window (a name to give): its text. */
+    public static final class Input {
+        public final int id;
+        public String text;
+
+        Input(int id, String text) {
+            this.id = id;
+            this.text = text;
+        }
+    }
+
     /** A line of text in a window. */
     public static final class Label {
         public final int id;
@@ -267,6 +279,7 @@ public final class Panels {
     private final Map<Integer, Label> labels = new HashMap<Integer, Label>();
     private final Map<Integer, Shop> shops = new HashMap<Integer, Shop>();
     private final Map<Integer, Meter> meters = new HashMap<Integer, Meter>();
+    private final Map<Integer, Input> inputs = new HashMap<Integer, Input>();
 
     /** "im" meter values: colour and percent pairs. */
     private static void meterValues(Meter m, Object[] a, int from) {
@@ -282,7 +295,7 @@ public final class Panels {
     private final Map<Integer, Integer> logs = new HashMap<Integer, Integer>();
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "inv", "isbox", "item", "btn", "lbl", "log", "im", "vm", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
+        "inv", "isbox", "item", "btn", "lbl", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
         "sm", "make", "epry"));
 
     private void describeShop(Shop sh, Object[] tt) {
@@ -330,6 +343,17 @@ public final class Panels {
                 w.caption = cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "Talk";
                 w.npc = true;
                 wins.put(id, w);
+                version++;
+                return true;
+            }
+            case "text": {
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                Input in = new Input(id, cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "");
+                inputs.put(id, in);
+                w.inputs.add(in);
+                parents.put(id, w.id);
                 version++;
                 return true;
             }
@@ -560,6 +584,14 @@ public final class Panels {
             version++;
             return true;
         }
+        Input inp = inputs.get(id);
+        if (inp != null) {
+            if (name.equals("settext") && args.length > 0) {
+                inp.text = String.valueOf(args[0]);
+                version++;
+            }
+            return true;
+        }
         Meter mt = meters.get(id);
         if (mt != null) {
             if (name.equals("set")) {
@@ -653,7 +685,8 @@ public final class Panels {
         Label lb = labels.remove(id);
         Shop shp = shops.remove(id);
         Meter mtr = meters.remove(id);
-        if (bt != null || lb != null || shp != null || mtr != null) {
+        Input inr = inputs.remove(id);
+        if (bt != null || lb != null || shp != null || mtr != null || inr != null) {
             Integer p = parents.remove(id);
             Win w = p == null ? null : wins.get(p);
             if (w != null) {
@@ -661,6 +694,7 @@ public final class Panels {
                 w.labels.remove(lb);
                 w.shops.remove(shp);
                 w.meters.remove(mtr);
+                w.inputs.remove(inr);
             }
             was = true;
         }
@@ -872,7 +906,7 @@ public final class Panels {
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
             if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty()
-                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty())
+                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
@@ -885,6 +919,8 @@ public final class Panels {
                 c.shops.add(x.copy());
             for (Meter x : w.meters)
                 c.meters.add(x.copy());
+            for (Input x : w.inputs)
+                c.inputs.add(new Input(x.id, x.text));
             c.holder = w.holder;
             c.lines.addAll(w.lines);
             c.choices.addAll(w.choices);

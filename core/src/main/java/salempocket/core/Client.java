@@ -45,6 +45,10 @@ public final class Client implements Session.Listener {
         /** An item's own menu options, asked for with {@link Client#peekMenu}. */
         void itemOptions(int item, List<String> options);
 
+        /** A sound to play: its resource's name, volume and speed. */
+        default void sound(String res, double vol, double speed) {
+        }
+
         /** A chat line came (from, text; `notice` if it should be pointed out), or a channel opened or closed (nulls). */
         default void chat(int channel, String from, String text, boolean notice) {
         }
@@ -669,6 +673,11 @@ public final class Client implements Session.Listener {
             return;
         if (formWidget(id, t, cargs))
             return;
+        if (t.equals("ui/gamehint")) {
+            hints.put(id, cargs.length > 0 ? String.valueOf(cargs[0]) : "");
+            events.status();
+            return;
+        }
         if (t.equals("buddy"))
             buddyWidget = id;
         switch (t) {
@@ -1182,6 +1191,11 @@ public final class Client implements Session.Listener {
     public synchronized void widgetMessage(int id, String name, Object[] args) {
         if (watching() && !name.equals("tt"))
             trace("< " + id + " " + name + " " + java.util.Arrays.deepToString(args));
+        if (hints.containsKey(id) && name.equals("rm")) {
+            hints.remove(id);
+            events.status();
+            return;
+        }
         try {
             if (chatMessage(id, name, args))
                 return;
@@ -1264,7 +1278,41 @@ public final class Client implements Session.Listener {
     }
 
     @Override
+    public void sound(int resId, double vol, double speed) {
+        String n = world.resName(resId);
+        if (n != null)
+            events.sound(n, vol, speed);
+    }
+
+    /* ---------------------------------------------------------------- the game's hints (the tutorial's) */
+
+    private final java.util.LinkedHashMap<Integer, String> hints = new java.util.LinkedHashMap<Integer, String>();
+
+    /** The newest hint the game is showing ("Speak to the man or woman to choose your gender."), or null. */
+    public synchronized String hint() {
+        String h = null;
+        for (String s : hints.values())
+            h = s;
+        return h;
+    }
+
+    /** Puts a hint away (as its close button does on the desktop). */
+    public synchronized void dismissHint() {
+        for (int id : new ArrayList<Integer>(hints.keySet()))
+            session.wdgmsg(id, "cl");
+        hints.clear();
+        events.status();
+    }
+
+    /** Sends a text box's text (Enter on the desktop): a name, an answer. */
+    public synchronized void submit(Panels.Input in, String text) {
+        trace("text " + in.id);
+        session.wdgmsg(in.id, "activate", text == null ? "" : text);
+    }
+
     public synchronized void destroyWidget(int id) {
+        if (hints.remove(id) != null)
+            events.status();
         if (form.remove(id) != null)
             events.characters(new ArrayList<String>(chars));
         if (id == newCharButton)

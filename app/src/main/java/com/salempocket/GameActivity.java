@@ -285,6 +285,22 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         fcp.setMargins(0, Ui.dp(this, 184), Ui.dp(this, 10), 0);
         root.addView(feastCard, fcp);
 
+        /* the game's hint (the tutorial's "Speak to the man or woman..."): tap to put it away */
+        hintBanner = Ui.label(this, "", 14, 0xff3b2614, true);
+        hintBanner.setBackground(Ui.box(this, 0xf0e9d9b2, 0xff6b4423, 10));
+        hintBanner.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        hintBanner.setGravity(Gravity.CENTER);
+        hintBanner.setVisibility(View.GONE);
+        hintBanner.setOnClickListener(v -> {
+            Client c = App.get().client;
+            if (c != null)
+                c.dismissHint();
+        });
+        FrameLayout.LayoutParams hbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                    Gravity.BOTTOM);
+        hbp.setMargins(Ui.dp(this, 30), 0, Ui.dp(this, 30), Ui.dp(this, 340));
+        root.addView(hintBanner, hbp);
+
         /* an action waiting for its target */
         armed = Ui.label(this, "", 14, Ui.ON_ACCENT, true);
         armed.setBackground(Ui.box(this, Ui.ACCENT, 0, 22));
@@ -734,8 +750,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 next = rates[(i + 1) % rates.length];
         final int nextRate = next;
         String fpsItem = "3D: " + cur + " frames a second (tap for " + next + (next < cur ? ", cooler)" : ", smoother)");
+        final boolean soundOn = App.get().sounds().on;
+        String soundItem = soundOn ? "Sound: on (tap to turn off)" : "Sound: off (tap to turn on)";
         String stickItem = clickWalk ? "Stick: clicks ahead of you (tap to walk straight)" : "Stick: walks straight (tap to click ahead instead)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -754,6 +772,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("clickWalk", clickWalk).apply();
             } else if (w == 5) {
                 Updater.check(this, false);
+            } else if (w == 6) {
+                App.get().sounds().on = !soundOn;
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("sound", !soundOn).apply();
             } else {
                 confirmLogout();
             }
@@ -900,6 +921,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         StringBuilder key = new StringBuilder(text);
         for (Panels.Button b : q.buttons)
             key.append('|').append(b.id).append(b.text);
+        for (Panels.Input in : q.inputs)
+            key.append("|in").append(in.id);
         if (asking != null && askingId == q.id && key.toString().equals(askingKey))
             return;
         if (asking != null)
@@ -914,6 +937,27 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             box.addView(Ui.label(this, text.toString(), 15, Ui.TEXT, false));
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(ThingsPanel.caption(w)).setView(box).setCancelable(true);
         asking = b.create();
+        /* boxes to type in (a name for your colonist): each with its own OK, as Enter on the desktop */
+        for (final Panels.Input in : w.inputs) {
+            final android.widget.EditText e = new android.widget.EditText(this);
+            e.setText(in.text);
+            e.setSingleLine(true);
+            e.setTextColor(Ui.TEXT);
+            e.setBackground(Ui.box(this, Ui.FIELD, Ui.LINE, 8));
+            e.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ep.setMargins(0, Ui.dp(this, 10), 0, 0);
+            box.addView(e, ep);
+            android.widget.Button ok = Ui.button(this, "OK", true);
+            ok.setOnClickListener(x -> {
+                c.submit(in, e.getText().toString());
+                if (asking != null)
+                    asking.dismiss();
+            });
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
+            op.setMargins(0, Ui.dp(this, 8), 0, 0);
+            box.addView(ok, op);
+        }
         for (final Panels.Button btn : w.buttons) {
             android.widget.Button bb = Ui.button(this, btn.text, true);
             bb.setOnClickListener(x -> {
@@ -983,6 +1027,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     }
 
     private LinearLayout leftCol;
+    private TextView hintBanner;
     private ChatPanel chat;
     private Button chatButton;
 
@@ -1099,6 +1144,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         humours.values = c.humours();
         refreshIcons();
+        String hint = c.hint();
+        hintBanner.setText(hint == null ? "" : hint);
+        hintBanner.setVisibility(hint == null || hint.isEmpty() ? View.GONE : View.VISIBLE);
         int pg = c.progress();
         progBox.setVisibility(pg >= 0 && c.make() == null ? View.VISIBLE : View.GONE);
         if (pg >= 0) {
