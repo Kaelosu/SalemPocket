@@ -900,7 +900,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         final boolean fxOn = getSharedPreferences("view", MODE_PRIVATE).getBoolean("effects", true);
         String fxItem = fxOn ? "Effects (fire, smoke, firelight): on (tap to turn off)" : "Effects (fire, smoke, firelight): off (tap to turn on)";
         String homeItem = mini.showHome ? "Homestead arrow on the minimap: on (tap to hide)" : "Homestead arrow on the minimap: off (tap to show)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, homeItem, fxItem, "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, soundItem, musicItem, miniItem, homeItem, fxItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -918,25 +918,23 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 clickWalk = !clickWalk;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("clickWalk", clickWalk).apply();
             } else if (w == 5) {
-                Updater.check(this, false);
-            } else if (w == 6) {
                 App.get().sounds().on = !soundOn;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("sound", !soundOn).apply();
-            } else if (w == 7) {
+            } else if (w == 6) {
                 Sounds snd = App.get().sounds();
                 snd.musicOn = !musicOn;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("music", !musicOn).apply();
                 if (!snd.musicOn)
                     snd.stopMusic();
-            } else if (w == 8) {
+            } else if (w == 7) {
                 boolean show = mini.getVisibility() != View.VISIBLE;
                 mini.setVisibility(show ? View.VISIBLE : View.GONE);
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("minimap", show).apply();
-            } else if (w == 9) {
+            } else if (w == 8) {
                 mini.showHome = !mini.showHome;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("homeArrow", mini.showHome).apply();
                 mini.invalidate();
-            } else if (w == 10) {
+            } else if (w == 9) {
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("effects", !fxOn).apply();
                 if (world3d != null)
                     world3d.renderer.effects = !fxOn;

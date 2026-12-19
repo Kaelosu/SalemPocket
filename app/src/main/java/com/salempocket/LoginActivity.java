@@ -33,8 +33,6 @@ public class LoginActivity extends Activity implements Client.Events {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        /* a newer build on GitHub? offer it */
-        Updater.check(this, true);
         prefs = getSharedPreferences("login", MODE_PRIVATE);
         /* as the desktop's login: the game's painting, and over it the tan box with the fields and "Log in" */
         LinearLayout col = new LinearLayout(this);
@@ -47,7 +45,31 @@ public class LoginActivity extends Activity implements Client.Events {
         col.addView(user);
         col.addView(SalemLook.text(this, "Password", 15, true));
         pass = field("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        col.addView(pass);
+        /* hidden as dots (single-line mode had undone that), with an eye to show it while you check it */
+        pass.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        pass.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 52), Ui.dp(this, 12));
+        android.widget.FrameLayout pw = new android.widget.FrameLayout(this);
+        pw.setLayoutParams(pass.getLayoutParams());
+        pass.setLayoutParams(new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        pw.addView(pass);
+        final android.widget.TextView eye = new android.widget.TextView(this);
+        eye.setText("\uD83D\uDC41");
+        eye.setTextSize(20);
+        eye.setAlpha(0.45f);
+        eye.setGravity(android.view.Gravity.CENTER);
+        eye.setContentDescription("Show password");
+        eye.setOnClickListener(v -> {
+            boolean hidden = pass.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod;
+            int at = pass.getSelectionEnd();
+            pass.setTransformationMethod(hidden ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            pass.setSelection(Math.max(0, Math.min(at, pass.getText().length())));
+            eye.setAlpha(hidden ? 1f : 0.45f);
+            eye.setContentDescription(hidden ? "Hide password" : "Show password");
+        });
+        pw.addView(eye, new android.widget.FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48),
+                                                                    android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
+        col.addView(pw);
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
