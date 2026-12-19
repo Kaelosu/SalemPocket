@@ -43,7 +43,8 @@ public class LoginActivity extends Activity implements Client.Events {
         col.addView(SalemLook.text(this, "User name", 15, true));
         user = field("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         col.addView(user);
-        col.addView(SalemLook.text(this, "Password", 15, true));
+        passLabel = SalemLook.text(this, "Password", 15, true);
+        col.addView(passLabel);
         pass = field("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         /* hidden as dots (single-line mode had undone that), with an eye to show it while you check it */
         pass.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
@@ -70,6 +71,12 @@ public class LoginActivity extends Activity implements Client.Events {
         pw.addView(eye, new android.widget.FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48),
                                                                     android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
         col.addView(pw);
+        passBox = pw;
+        /* with a saved login: no password needed, and a way to type one anyway (another account, a new token) */
+        remembered = SalemLook.text(this, "", 14, false);
+        remembered.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+        remembered.setOnClickListener(v -> showPassword(true));
+        col.addView(remembered);
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
@@ -104,9 +111,8 @@ public class LoginActivity extends Activity implements Client.Events {
         String saved = prefs.getString("account", "");
         user.setText(saved);
         boolean hasToken = !prefs.getString("token", "").isEmpty() && !saved.isEmpty();
-        keep.setChecked(hasToken);
-        if (hasToken)
-            pass.setHint("Not needed: remembered");
+        keep.setChecked(hasToken || prefs.getBoolean("keep", true));
+        showPassword(!hasToken);
 
         go.setOnClickListener(v -> login());
         setContentView(framed(this, col));
@@ -132,6 +138,19 @@ public class LoginActivity extends Activity implements Client.Events {
         root.addView(sv, new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                                                                       android.widget.FrameLayout.LayoutParams.MATCH_PARENT, 0));
         return root;
+    }
+
+    private android.view.View passBox;
+    private android.widget.TextView passLabel, remembered;
+
+    /** The password box, or (with a saved login) a line saying it isn't needed, which brings the box back if tapped. */
+    private void showPassword(boolean show) {
+        passBox.setVisibility(show ? android.view.View.VISIBLE : android.view.View.GONE);
+        passLabel.setVisibility(show ? android.view.View.VISIBLE : android.view.View.GONE);
+        remembered.setVisibility(show ? android.view.View.GONE : android.view.View.VISIBLE);
+        remembered.setText("\u2714 Remembered on this phone: no password needed.\nTap here to use a password instead.");
+        if (show)
+            pass.requestFocus();
     }
 
     private EditText field(String hint, int type) {
@@ -171,6 +190,7 @@ public class LoginActivity extends Activity implements Client.Events {
         }
         final boolean useToken = p.isEmpty() && !savedTok.isEmpty() && u.equals(savedAcct);
         if (p.isEmpty() && !useToken) {
+            showPassword(true);
             say("Enter your password.", true);
             return;
         }
@@ -185,13 +205,17 @@ public class LoginActivity extends Activity implements Client.Events {
                     l = Client.loginToken(h, u, Base64.decode(savedTok, Base64.NO_WRAP));
                 else
                     l = Client.loginPassword(h, u, p, k);
-                SharedPreferences.Editor e = prefs.edit().putString("host", h).putString("account", u);
+                SharedPreferences.Editor e = prefs.edit().putString("host", h).putString("account", u).putBoolean("keep", k);
                 if (k && l.token != null)
                     e.putString("token", Base64.encodeToString(l.token, Base64.NO_WRAP));
                 else if (!k)
                     e.remove("token");
                 e.apply();
-                runOnUiThread(() -> say("Connecting to the game\u2026", false));
+                final boolean saved = k && (l.token != null || useToken);
+                runOnUiThread(() -> {
+                    say("Connecting to the game\u2026", false);
+                    showPassword(!saved);
+                });
                 App.get().client = Client.connect(h, l, App.get());
                 runOnUiThread(() -> {
                     busy = false;
@@ -200,8 +224,10 @@ public class LoginActivity extends Activity implements Client.Events {
                     startActivity(new Intent(this, CharsActivity.class));
                 });
             } catch (Auth.Refused r) {
-                if (useToken)
+                if (useToken) {
                     prefs.edit().remove("token").apply();
+                    runOnUiThread(() -> showPassword(true));
+                }
                 fail("The login server said: " + r.getMessage() + (useToken ? " (the saved token is cleared; enter your password)" : ""));
             } catch (Exception ex) {
                 fail("Couldn't log in: " + ex.getMessage());
