@@ -778,6 +778,19 @@ public class CoreTest {
         check(waitFor(() -> f.wdgmsgs().stream().anyMatch(x -> x.startsWith("4 place [(1501, 1501), ") && x.endsWith(", 1, 0]")), 2000), "put down there");
         f.rel(116, wdgmsg(4, "unplace"));
         check(waitFor(() -> c.placing() == null, 2000), "the game says it's placed");
+        f.rel(117, newwdg(120, "wnd", 3, new Object[] {"misc", new Coord(200, 100)}, new Coord(482, 411), "Choose Colony"),
+              newwdg(121, "ui/srv:7", 120, new Object[] {new Coord(290, 75)}, 0, "New Haven", 1, 17));
+        /* seq 117-118 */
+        check(waitFor(() -> {
+            for (Panels.Win w : c.panels().windows)
+                if (w.id == 120 && w.buttons.size() == 1 && w.buttons.get(0).text.equals("New Haven"))
+                    return true;
+            return false;
+        }, 2000), "choosing a colony: New Haven to press");
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 120)
+                c.press(w.buttons.get(0));
+        check(waitFor(() -> f.wdgmsgs().contains("121 cl []"), 2000), "pressing it chooses it");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

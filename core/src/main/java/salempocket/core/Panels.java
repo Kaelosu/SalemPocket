@@ -147,6 +147,8 @@ public final class Panels {
         public String text;
         /** A button the game wants confirmed first ("cpbtn": Purge, Abandon market stand). */
         public boolean confirm;
+        /** What pressing it sends: "activate", or "cl" (a colony to choose, "ui/srv"). */
+        public String msg = "activate";
 
         Button(int id, String text) {
             this.id = id;
@@ -306,7 +308,7 @@ public final class Panels {
     private final Map<Integer, Integer> logs = new HashMap<Integer, Integer>();
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "inv", "isbox", "item", "btn", "cpbtn", "lbl", "ui/rtext", "spbox", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
+        "inv", "isbox", "item", "btn", "cpbtn", "ui/srv", "lbl", "ui/rtext", "spbox", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
         "sm", "make", "epry"));
 
     private void describeShop(Shop sh, Object[] tt) {
@@ -437,6 +439,20 @@ public final class Panels {
                 if (w == null)
                     return false;
                 w.specs.add(new int[] {cargs.length > 0 ? num(cargs[0]) : -1, cargs.length > 2 ? num(cargs[2]) : -1});
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
+            case "ui/srv": {
+                /* a colony to choose (the tutorial's end): its name, and how many are there */
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                String nm = cargs.length > 1 ? String.valueOf(cargs[1]) : "Colony";
+                Button b = new Button(id, nm);
+                b.msg = "cl";
+                buttons.put(id, b);
+                w.buttons.add(b);
                 parents.put(id, w.id);
                 version++;
                 return true;
@@ -941,6 +957,7 @@ public final class Panels {
             for (Button b : w.buttons) {
                 Button nb = new Button(b.id, b.text);
                 nb.confirm = b.confirm;
+                nb.msg = b.msg;
                 c.buttons.add(nb);
             }
             for (int[] sp : w.specs)

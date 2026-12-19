@@ -580,7 +580,7 @@ public final class Client implements Session.Listener {
     /** Presses a button in a window (answers a question such as whether to travel). */
     public synchronized void press(Panels.Button b) {
         trace("press " + b.id + " \"" + b.text + "\"");
-        session.wdgmsg(b.id, "activate");
+        session.wdgmsg(b.id, b.msg);
     }
 
     /** Answers an NPC: the choice's number. */
