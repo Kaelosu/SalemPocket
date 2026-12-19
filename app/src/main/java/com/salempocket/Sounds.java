@@ -27,6 +27,11 @@ final class Sounds {
     /** Clips loaded: resource name -> pool ids and volumes. */
     private final Map<String, int[]> loaded = new HashMap<String, int[]>();
     private final Map<String, float[]> vols = new HashMap<String, float[]>();
+    /** Each clip's file, and whether it is long (SoundPool cuts sounds off at about five seconds: those play whole
+     *  through a MediaPlayer of their own). */
+    private final Map<String, File[]> files = new HashMap<String, File[]>();
+    private final Map<String, boolean[]> longs = new HashMap<String, boolean[]>();
+    private static final int LONG_BYTES = 40 * 1024;
     /** Pool ids that finished loading, and plays waiting for theirs. */
     private final java.util.Set<Integer> ready = new java.util.HashSet<Integer>();
     private final Map<Integer, float[]> waiting = new HashMap<Integer, float[]>();
@@ -82,6 +87,8 @@ final class Sounds {
             List<Object[]> clips = r.sounds();
             ids = new int[clips.size()];
             float[] vs = new float[clips.size()];
+            File[] fs = new File[clips.size()];
+            boolean[] ls = new boolean[clips.size()];
             for (int i = 0; i < clips.size(); i++) {
                 try {
                     File f = new File(dir, res.replace('/', '_') + "-" + i + ".ogg");
@@ -90,7 +97,9 @@ final class Sounds {
                         o.write((byte[]) clips.get(i)[0]);
                         o.close();
                     }
-                    ids[i] = pool.load(f.getPath(), 1);
+                    fs[i] = f;
+                    ls[i] = ((byte[]) clips.get(i)[0]).length > LONG_BYTES;
+                    ids[i] = ls[i] ? -1 : pool.load(f.getPath(), 1);
                     vs[i] = (float) (double) (Double) clips.get(i)[1];
                 } catch (Exception e) {
                     ids[i] = 0;
@@ -99,6 +108,8 @@ final class Sounds {
             }
             loaded.put(res, ids);
             vols.put(res, vs);
+            files.put(res, fs);
+            longs.put(res, ls);
         }
         if (ids.length == 0)
             return;
@@ -109,6 +120,24 @@ final class Sounds {
             return;
         float v = Math.max(0, Math.min(1, vol * vols.get(res)[k] * volume));
         float rate = Math.max(0.5f, Math.min(2f, speed <= 0 ? 1 : speed));
+        if (longs.get(res)[k]) {
+            /* a long one (an NPC speaking): played whole */
+            try {
+                final android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                mp.setDataSource(files.get(res)[k].getPath());
+                mp.setVolume(v, v);
+                mp.setOnCompletionListener(m -> m.release());
+                mp.setOnErrorListener((m, a, b) -> {
+                    m.release();
+                    return true;
+                });
+                mp.prepare();
+                mp.start();
+            } catch (Exception e) {
+                log(res + " couldn't be played: " + e);
+            }
+            return;
+        }
         if (ready.contains(id))
             pool.play(id, v, v, 1, 0, rate);
         else
