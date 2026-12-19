@@ -153,8 +153,9 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
 
     /** A window that only asks something (text and buttons): shown as a dialog, not a tab. */
     static boolean question(Panels.Win w) {
+        /* text, a few buttons, boxes to type in, things with counts (the ledger, a trade order, a question) */
         return w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.npc && w.unknown.isEmpty() && w.buttons.size() <= 4
-               && (!w.buttons.isEmpty() || !w.inputs.isEmpty());
+               && w.meters.isEmpty() && (!w.buttons.isEmpty() || !w.inputs.isEmpty() || !w.labels.isEmpty() || !w.specs.isEmpty());
     }
 
     private static String count(Panels.Inv i) {

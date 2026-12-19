@@ -978,6 +978,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             key.append('|').append(b.id).append(b.text);
         for (Panels.Input in : q.inputs)
             key.append("|in").append(in.id);
+        for (int[] sp : q.specs)
+            key.append("|sp").append(sp[0]).append(',').append(sp[1]);
         if (asking != null && askingId == q.id && key.toString().equals(askingKey))
             return;
         if (asking != null)
@@ -992,7 +994,12 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             box.addView(Ui.label(this, text.toString(), 15, Ui.TEXT, false));
         if (!q.specs.isEmpty())
             box.addView(ThingsPanel.specRow(this, c, q.specs));
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(ThingsPanel.caption(w)).setView(box).setCancelable(true);
+        /* long ones (a trade order, a list of names) scroll */
+        android.widget.ScrollView qs = new android.widget.ScrollView(this);
+        qs.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(ThingsPanel.caption(w)).setView(qs).setCancelable(true);
+        if (w.buttons.isEmpty() && w.inputs.isEmpty())
+            b.setPositiveButton("Close", (d, x) -> c.close(w));
         asking = b.create();
         /* boxes to type in (a name for your colonist): each with its own OK, as Enter on the desktop */
         for (final Panels.Input in : w.inputs) {

@@ -697,7 +697,7 @@ public class CoreTest {
               newwdg(97, "item", 10, new Object[] {new Coord(2, 3)}, 21),
               wdgmsg(97, "tt", new Object[] {42}, new Object[] {44, "Made from Wheat"}),
               newwdg(98, "item", 10, new Object[] {new Coord(3, 2)}, 21),
-              wdgmsg(98, "tt", new Object[] {43, "Lucky Carrot"}, new Object[] {44, "gfx/invobjs/carrot"}));
+              wdgmsg(98, "tt", new Object[] {42}, new Object[] {43, "Weight: 0.60 kg"}, new Object[] {44, "gfx/invobjs/carrot"}));
         /* seq 82-102 */
         check(waitFor(() -> c.chats().size() == 2 && c.chats().get(1).lines.size() == 1, 2000), "two chat channels");
         List<Client.Chat> chs = c.chats();
@@ -722,12 +722,13 @@ public class CoreTest {
         c.answer(clerk, 0);
         check(waitFor(() -> f.wdgmsgs().contains("93 btn [0]"), 2000), "answering the NPC");
         check(c.cursor() == null, "the plain arrow cursor isn't an action waiting");
-        check(waitFor(() -> c.panels().inventory.at(new Coord(3, 2)) != null && "Lucky Carrot".equals(c.panels().inventory.at(new Coord(3, 2)).name), 2000),
-              "a named item keeps its own name");
+        check(waitFor(() -> c.panels().inventory.at(new Coord(3, 2)) != null && c.panels().inventory.at(new Coord(3, 2)).info.contains("Weight: 0.60 kg"), 2000),
+              "the live server's \"cn\" is a line (its weight), not the name");
+        check(c.panels().inventory.at(new Coord(3, 2)).name == null, "the name is the item's own (its resource's)");
         Panels.Item plain = c.panels().inventory.at(new Coord(2, 3));
         check(plain != null && plain.name == null && plain.info.equals(Arrays.asList("Made from Wheat")),
               "an ordinary item: no name of its own (its resource's is used), its lines kept: " + (plain == null ? null : plain.name + " " + plain.info));
-        check(c.panels().inventory.at(new Coord(3, 2)).info.isEmpty(), "resource names aren't shown as lines");
+        check(c.panels().inventory.at(new Coord(3, 2)).info.size() == 1, "resource names aren't shown as lines");
         System.out.println("G16. naming your colonist (a text box in a window), the game's hints, sounds");
         f.rel(103, newwdg(110, "wnd", 0, new Object[] {new Coord(200, 100)}, new Coord(0, 0), "Change Name"),
               newwdg(111, "lbl", 110, new Object[] {new Coord(0, 0)}, "What's your name, pilgrim?"),

@@ -829,10 +829,9 @@ public final class Panels {
                 if (rn != null) {
                     /* what made this part of the description: "ui/tt/cn" is a name of its own (a named item), "ui/tt/defn"
                      * the item's usual name (its resource's), "ui/tt/adhoc" a line of text; others carry numbers */
-                    if (rn.equals("ui/tt/cn")) {
-                        if (a.length > 1 && a[1] instanceof String)
-                            name = (String) a[1];
-                    } else if (!rn.equals("ui/tt/defn")) {
+                    /* "ui/tt/defn": the item's usual name (its resource's). Everything else with words is a line about it:
+                     * on the live server "ui/tt/cn" carries "Weight: 0.60 kg", not a name */
+                    if (!rn.equals("ui/tt/defn")) {
                         for (int i = 1; i < a.length; i++)
                             if (a[i] instanceof String && !((String) a[i]).isEmpty() && ((String) a[i]).indexOf('/') < 0 && info.size() < 8) {
                                 info.add((String) a[i]);
@@ -853,9 +852,8 @@ public final class Panels {
                     }
                 }
             } else if (o instanceof String) {
-                if (name == null)
-                    name = (String) o;
-                else if (info.size() < 8)
+                /* a bare line ("1st degree", "Thermal: 8") */
+                if (info.size() < 8 && !((String) o).isEmpty())
                     info.add((String) o);
             }
         }
