@@ -24,6 +24,9 @@ public final class World {
         public final Coord gc;
         public final int[] tiles = new int[GRID * GRID];
         public final int[] z = new int[GRID * GRID];
+        /** Claims on each tile (bits, as the desktop's map overlays): 1 someone's land, 2 yours, 4 a village's, 8 your
+         *  village's, 16 a realm's. */
+        public final int[] ol = new int[GRID * GRID];
         public long id;
         public String name;
         /** Different for every grid that arrives (a grid sent again is a new one): for the screen's picture caches. */
@@ -337,6 +340,18 @@ public final class World {
             g.tiles[i] = b.uint8();
         for (int i = 0; i < g.z.length; i++)
             g.z[i] = b.int16();
+        /* claims: plots of land, each a rectangle of tiles */
+        while (!b.eom()) {
+            int pidx = b.uint8();
+            if (pidx == 255)
+                break;
+            int fl = pfl[pidx], type = b.uint8();
+            int x1 = b.uint8(), y1 = b.uint8(), x2 = b.uint8(), y2 = b.uint8();
+            int bit = type == 0 ? ((fl & 1) == 1 ? 2 : 1) : type == 1 ? ((fl & 1) == 1 ? 8 : 4) : 16;
+            for (int y = y1; y <= y2 && y < GRID; y++)
+                for (int x = x1; x <= x2 && x < GRID; x++)
+                    g.ol[x + y * GRID] |= bit;
+        }
         g.seq = ++gridSeq;
         grids.put(gc, g);
         version++;

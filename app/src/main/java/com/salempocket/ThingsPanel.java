@@ -154,7 +154,7 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
     /** A window that only asks something (text and buttons): shown as a dialog, not a tab. */
     static boolean question(Panels.Win w) {
         /* text, a few buttons, boxes to type in, things with counts (the ledger, a trade order, a question) */
-        return w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.npc && w.unknown.isEmpty() && w.buttons.size() <= 4
+        return w.checks.isEmpty() && w.pickers.isEmpty() && w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.npc && w.unknown.isEmpty() && w.buttons.size() <= 4
                && w.meters.isEmpty() && (!w.buttons.isEmpty() || !w.inputs.isEmpty() || !w.labels.isEmpty() || !w.specs.isEmpty());
     }
 
@@ -264,10 +264,70 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             for (Panels.Label l : w.labels)
                 if (l.text != null && !l.text.isEmpty())
                     body.addView(Ui.label(ctx, l.text, 13, Ui.TEXT, false));
+            for (final Panels.Picker pk : w.pickers) {
+                body.addView(Ui.label(ctx, pk.text, 12, Ui.TEXT2, true));
+                HorizontalScrollView hs = new HorizontalScrollView(ctx);
+                hs.setHorizontalScrollBarEnabled(false);
+                LinearLayout pr = new LinearLayout(ctx);
+                pr.setOrientation(HORIZONTAL);
+                for (int i = 0; i < pk.options.length; i++) {
+                    final int k = i;
+                    Button ob = Ui.button(ctx, pk.options[i], i == pk.sel);
+                    ob.setTextSize(12);
+                    ob.setAllCaps(false);
+                    ob.setOnClickListener(v -> client.pick(pk, k));
+                    LayoutParams op = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 38));
+                    op.setMargins(0, 0, Ui.dp(ctx, 4), 0);
+                    pr.addView(ob, op);
+                }
+                hs.addView(pr);
+                body.addView(hs);
+            }
+            for (final Panels.Check ck : w.checks) {
+                android.widget.CheckBox cb = new android.widget.CheckBox(ctx);
+                cb.setText(ck.text);
+                cb.setTextColor(ck.enabled ? Ui.TEXT : Ui.TEXT2);
+                cb.setChecked(ck.on);
+                cb.setEnabled(ck.enabled);
+                cb.setOnClickListener(v -> client.toggle(ck));
+                body.addView(cb);
+            }
             LinearLayout row = row();
             if (!w.specs.isEmpty())
                 body.addView(specRow(ctx, client, w.specs));
-            if (w.buttons.size() <= 3) {
+            /* a claim's Extend buttons, laid out as a compass; its other buttons in a row */
+            java.util.Map<String, Panels.Button> compass = new java.util.HashMap<String, Panels.Button>();
+            List<Panels.Button> rest = new ArrayList<Panels.Button>();
+            for (Panels.Button b : w.buttons)
+                if (b.local != null && "nesw".contains(b.local) && b.local.length() == 1)
+                    compass.put(b.local, b);
+                else
+                    rest.add(b);
+            if (compass.size() == 4) {
+                body.addView(Ui.label(ctx, "Make the claim bigger (the yellow area on the ground):", 12, Ui.TEXT2, true));
+                String[][] grid = {{null, "n", null}, {"w", null, "e"}, {null, "s", null}};
+                for (String[] gr : grid) {
+                    LinearLayout cr = new LinearLayout(ctx);
+                    cr.setOrientation(HORIZONTAL);
+                    for (String k : gr) {
+                        if (k == null) {
+                            cr.addView(new View(ctx), new LayoutParams(0, Ui.dp(ctx, 40), 1));
+                            continue;
+                        }
+                        final Panels.Button cb = compass.get(k);
+                        Button bb = Ui.button(ctx, cb.text.replace("Extend ", "").substring(0, 1).toUpperCase(Locale.ROOT) + cb.text.replace("Extend ", "").substring(1), false);
+                        bb.setTextSize(13);
+                        bb.setAllCaps(false);
+                        bb.setOnClickListener(v -> client.press(cb));
+                        LayoutParams lp = new LayoutParams(0, Ui.dp(ctx, 40), 1);
+                        lp.setMargins(Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2));
+                        cr.addView(bb, lp);
+                    }
+                    body.addView(cr);
+                }
+                for (final Panels.Button b : rest)
+                    row.addView(small(b.text, v -> pressConfirmed(ctx, client, b)));
+            } else if (w.buttons.size() <= 3) {
                 for (final Panels.Button b : w.buttons)
                     row.addView(small(b.text, v -> pressConfirmed(ctx, client, b)));
             } else {

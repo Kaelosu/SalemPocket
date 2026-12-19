@@ -642,6 +642,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         }
         map.client = c;
+        showClaims(getSharedPreferences("view", MODE_PRIVATE).getBoolean("claims", true));
         mini.client = c;
         mini.invalidate();
         App.get().sounds().pauseMusic(false);
@@ -899,8 +900,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         String miniItem = mini.getVisibility() == View.VISIBLE ? "Minimap: on (tap to hide)" : "Minimap: off (tap to show)";
         final boolean fxOn = getSharedPreferences("view", MODE_PRIVATE).getBoolean("effects", true);
         String fxItem = fxOn ? "Effects (fire, smoke, firelight): on (tap to turn off)" : "Effects (fire, smoke, firelight): off (tap to turn on)";
+        final boolean claimsOn = getSharedPreferences("view", MODE_PRIVATE).getBoolean("claims", true);
+        String claimItem = claimsOn ? "Land claims on the ground: shown (tap to hide)" : "Land claims on the ground: hidden (tap to show)";
         String homeItem = mini.showHome ? "Homestead arrow on the minimap: on (tap to hide)" : "Homestead arrow on the minimap: off (tap to show)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, soundItem, musicItem, miniItem, homeItem, fxItem, "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, soundItem, musicItem, miniItem, homeItem, fxItem, claimItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -938,6 +941,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("effects", !fxOn).apply();
                 if (world3d != null)
                     world3d.renderer.effects = !fxOn;
+            } else if (w == 10) {
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("claims", !claimsOn).apply();
+                showClaims(!claimsOn);
             } else {
                 confirmLogout();
             }
@@ -1027,6 +1033,14 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         Panels.View v = c.panels();
         map.holding = v.hand != null;
+        /* the land a claim window is staking out, shown on the ground */
+        int[] prop = c.claimProposal();
+        if (!java.util.Arrays.equals(prop, map.painter.proposal)) {
+            map.painter.proposal = prop;
+            if (world3d != null)
+                world3d.painter.proposal = prop;
+            map.invalidate();
+        }
         if (world3d != null)
             world3d.holding = v.hand != null;
         if (v.hand != null) {
@@ -1208,6 +1222,13 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private KinPanel kinPanel;
     private MiniMap mini;
     private TextView partyRow;
+
+    private void showClaims(boolean on) {
+        map.painter.claims = on;
+        if (world3d != null)
+            world3d.painter.claims = on;
+        map.invalidate();
+    }
 
     private boolean miniOn() {
         return getSharedPreferences("view", MODE_PRIVATE).getBoolean("minimap", true);

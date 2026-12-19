@@ -584,8 +584,107 @@ public final class Client implements Session.Listener {
     /** Closes a container's window. */
     /** Presses a button in a window (answers a question such as whether to travel). */
     public synchronized void press(Panels.Button b) {
+        if (b.local != null) {
+            claimAction(b.id, b.local);
+            return;
+        }
         trace("press " + b.id + " \"" + b.text + "\" " + b.msg + " " + java.util.Arrays.toString(b.args));
         session.wdgmsg(b.id, b.msg, b.args);
+    }
+
+    /* ---------------------------------------------------------------- claims and rights */
+
+    /** A claim window's buttons: make the land being staked out bigger, start again, or buy it. */
+    private void claimAction(int id, String what) {
+        Panels.Land l = panels.lands.get(id);
+        if (l == null)
+            return;
+        switch (what) {
+            case "n":
+                l.cc1 = new Coord(l.cc1.x, l.cc1.y - 1);
+                break;
+            case "e":
+                l.cc2 = new Coord(l.cc2.x + 1, l.cc2.y);
+                break;
+            case "s":
+                l.cc2 = new Coord(l.cc2.x, l.cc2.y + 1);
+                break;
+            case "w":
+                l.cc1 = new Coord(l.cc1.x - 1, l.cc1.y);
+                break;
+            case "reset":
+                l.cc1 = l.c1;
+                l.cc2 = l.c2;
+                break;
+            case "buy":
+                trace("claim " + id + " take " + l.cc1 + " " + l.cc2);
+                session.wdgmsg(id, "take", l.cc1, l.cc2);
+                return;
+            default:
+                return;
+        }
+        panels.landWin(l);
+        events.panels();
+    }
+
+    /** The land a claim window is staking out (tiles x1, y1, x2, y2), to show on the ground; null if none is open. */
+    public synchronized int[] claimProposal() {
+        for (Panels.Land l : panels.lands.values())
+            return new int[] {l.cc1.x, l.cc1.y, l.cc2.x, l.cc2.y};
+        return null;
+    }
+
+    /** Ticks or unticks a right: a village member's, a claim's for the chosen kin group, or making a claim your home. */
+    public synchronized void toggle(Panels.Check c) {
+        if (!c.enabled)
+            return;
+        switch (c.kind) {
+            case "perm": {
+                Panels.Member m = panels.members.get(c.id);
+                if (m == null)
+                    return;
+                m.perms = c.on ? m.perms & ~c.bit : m.perms | c.bit;
+                trace("rights " + c.id + " perm " + m.perms);
+                session.wdgmsg(c.id, "perm", m.perms);
+                Integer p = panels.parentOf(c.id);
+                if (p != null && panels.isWindow(p))
+                    panels.memberWin(panels.window(p), m);
+                break;
+            }
+            case "land": {
+                Panels.Land l = panels.lands.get(c.id);
+                if (l == null)
+                    return;
+                l.flags[l.group] = c.on ? l.flags[l.group] & ~c.bit : l.flags[l.group] | c.bit;
+                trace("claim " + c.id + " shared " + l.group + " " + l.flags[l.group]);
+                session.wdgmsg(c.id, "shared", l.group, l.flags[l.group]);
+                panels.landWin(l);
+                break;
+            }
+            case "home": {
+                Panels.Land l = panels.lands.get(c.id);
+                if (l == null || l.home)
+                    return;
+                trace("claim " + c.id + " mkhome");
+                session.wdgmsg(c.id, "mkhome");
+                l.home = true;
+                panels.landWin(l);
+                break;
+            }
+            default:
+                return;
+        }
+        events.panels();
+    }
+
+    /** Chooses one of a picker's options (a claim's kin group, whose rights are then shown). */
+    public synchronized void pick(Panels.Picker p, int i) {
+        Panels.Land l = panels.lands.get(p.id);
+        if (l != null && i >= 0 && i < 8) {
+            l.group = i;
+            panels.landWin(l);
+            events.panels();
+        }
     }
 
     /** Answers an NPC: the choice's number. */

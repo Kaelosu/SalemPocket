@@ -404,14 +404,15 @@ public class CoreTest {
         for (int y = 0; y < 100; y++)
             for (int x = 0; x < 100; x++)
                 raw.adduint16(x / 3);
-        raw.adduint8(255);
+        /* a claim of yours: plot 0 (flag 1: yours), personal, tiles (10, 10) to (12, 11) */
+        raw.adduint8(0).adduint8(0).adduint8(10).adduint8(10).adduint8(12).adduint8(11).adduint8(255);
         Deflater dfl = new Deflater();
         dfl.setInput(raw.blob);
         dfl.finish();
         byte[] zb = new byte[200000];
         int zn = dfl.deflate(zb);
         Msg body = new Msg(0);
-        body.addcoord(want).addstring("").adduint8(255).addbytes(zb, 0, zn);
+        body.addcoord(want).addstring("").adduint8(0).adduint8(1).adduint8(255).addbytes(zb, 0, zn);
         int half = body.blob.length / 2;
         for (int part = 1; part >= 0; part--) {
             int o = part == 0 ? 0 : half, l = part == 0 ? half : body.blob.length - half;
@@ -423,6 +424,9 @@ public class CoreTest {
             f.send(b);
         }
         check(waitFor(() -> s.world.grid(want) != null, 2000), "grid (1, 1) put back together");
+        World.Grid cg = s.world.grid(want);
+        check(cg.ol[10 + 10 * 100] == 2 && cg.ol[12 + 11 * 100] == 2 && cg.ol[13 + 11 * 100] == 0 && cg.ol[10 + 12 * 100] == 0,
+              "your claim's tiles are marked yours, and only those");
         World.Grid g = s.world.grid(want);
         check(g != null && g.id == 1234 && g.tile(30, 40) == 1 && g.tile(30, 54) == 2 && g.height(60, 0) == 20, "its tiles and heights");
         check("gfx/tiles/water".equals(s.world.tileAt(1100 + 30 * 11 + 5, 1100 + 40 * 11 + 5)), "the pond is water");
@@ -754,8 +758,8 @@ public class CoreTest {
             if (w.id == 110)
                 nmw = w;
         check(nmw != null && nmw.inputs.size() == 1 && nmw.labels.get(0).text.startsWith("What's your name"), "the name window: its question and its box");
-        c.submit(nmw.inputs.get(0), "Kay");
-        check(waitFor(() -> f.wdgmsgs().contains("112 activate [Kay]"), 2000), "the name sent");
+        c.submit(nmw.inputs.get(0), "Prudence");
+        check(waitFor(() -> f.wdgmsgs().contains("112 activate [Prudence]"), 2000), "the name sent");
         check(waitFor(() -> soundsHeard.contains("sfx/hit"), 2000), "a sound to play: " + soundsHeard);
         f.rel(109, wdgmsg(113, "rm"));
         check(waitFor(() -> c.hint() == null, 2000), "the hint goes");
@@ -914,6 +918,62 @@ public class CoreTest {
             byIt &= Math.abs(fx.points[i * Effects.STRIDE] - 100) < 30;
         check(byIt, "its particles stay by it");
         check(!Effects.lit(new byte[] {0}) && Effects.lit(new byte[] {1}) && Effects.fireName("gfx/terobjs/fireplace"), "lit or not, and a fire's name");
+        System.out.println("G20. a claim's window (making it bigger, buying, rights by kin group) and a village member's rights");
+        f.rel(142, newwdg(150, "ui/land:3", 3, new Object[] {"misc"}, new Coord(100, 100), new Coord(104, 103), 0),
+              wdgmsg(150, "shared", 2, 3), wdgmsg(150, "auth", 40, 80, 1, 0),
+              newwdg(151, "ui/townmemb:2", 131, new Object[] {"m"}, 7), wdgmsg(151, "perm", 1 | 32), wdgmsg(151, "adm", 3));
+        /* seq 142-147 */
+        check(waitFor(() -> {
+            for (Panels.Win w : c.panels().windows)
+                if (w.id == 150 && !w.meters.isEmpty())
+                    return true;
+            return false;
+        }, 2000), "the claim window with its upkeep");
+        Panels.Win land = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 150)
+                land = w;
+        check(land.labels.get(0).text.startsWith("Area: 20 m") && land.checks.size() == 4 && land.pickers.size() == 1, "its area, rights and kin groups");
+        check(Arrays.equals(c.claimProposal(), new int[] {100, 100, 104, 103}), "the land shown on the ground");
+        Panels.Button north = null, buy = null;
+        for (Panels.Button b : land.buttons) {
+            if ("n".equals(b.local))
+                north = b;
+            if ("buy".equals(b.local))
+                buy = b;
+        }
+        c.press(north);
+        c.press(buy);
+        check(waitFor(() -> f.wdgmsgs().contains("150 take [(100, 99), (104, 103)]"), 2000), "made a row bigger to the north, then bought");
+        Panels.Win land2 = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 150)
+                land2 = w;
+        check(land2.labels.get(1).text.equals("Cost: 5"), "the cost of the new row: " + land2.labels.get(1).text);
+        c.pick(land2.pickers.get(0), 2);
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 150)
+                land2 = w;
+        check(land2.checks.get(0).on && land2.checks.get(1).on && !land2.checks.get(2).on, "the red group may trespass and take");
+        c.toggle(land2.checks.get(2));
+        check(waitFor(() -> f.wdgmsgs().contains("150 shared [2, 7]"), 2000), "and now vandalise too");
+        c.showVillage();
+        Panels.Win vil = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 131)
+                vil = w;
+        check(vil != null && vil.checks.size() == 8 && vil.checks.get(0).on && vil.checks.get(0).enabled, "a member's rights in the village window");
+        Panels.Check theft = null;
+        for (Panels.Check ch : vil.checks)
+            if (ch.text.equals("Theft"))
+                theft = ch;
+        check(theft != null && theft.on, "theft allowed");
+        c.toggle(theft);
+        check(waitFor(() -> f.wdgmsgs().contains("151 perm [1]"), 2000), "taken away");
+        boolean kick = false;
+        for (Panels.Button b : vil.buttons)
+            kick |= b.id == 151 && b.msg.equals("kick") && b.confirm;
+        check(kick, "you may revoke their citizenship (asked first)");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

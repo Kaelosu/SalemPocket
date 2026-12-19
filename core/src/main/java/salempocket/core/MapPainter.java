@@ -48,6 +48,11 @@ public final class MapPainter {
     public ResLoader looks;
     /** Pictures of the map made this way: by tile type textures when there are, else colours. */
     public boolean textures = true;
+    /** Land claims shown on the ground (their colours and borders), and a claim being staked out (tiles x1, y1, x2, y2). */
+    public volatile boolean claims = true;
+    public volatile int[] proposal;
+    /** Claim colours by bit: someone's land, yours, a village's, your village's, a realm's (the desktop's, stronger). */
+    static final int[] CLAIM_COLOURS = {0xffff0080, 0xff3070ff, 0xffff3030, 0xffa040ff, 0xffd02020};
     /** Names and speech over things (off for a minimap). */
     public boolean labels = true;
 
@@ -294,6 +299,11 @@ public final class MapPainter {
             return g == null ? -1 : g.tile(tx - g.gc.x * World.GRID, ty - g.gc.y * World.GRID);
         }
 
+        int ol(int tx, int ty) {
+            World.Grid g = grid(tx, ty);
+            return g == null ? 0 : g.ol[tx - g.gc.x * World.GRID + (ty - g.gc.y * World.GRID) * World.GRID];
+        }
+
         int z(int tx, int ty, int dflt) {
             World.Grid g = grid(tx, ty);
             return g == null ? dflt : g.height(tx - g.gc.x * World.GRID, ty - g.gc.y * World.GRID);
@@ -390,8 +400,8 @@ public final class MapPainter {
     }
 
     /** The grids a chunk's picture depends on (its own and the neighbours, for blends at the edges) and its detail. */
-    static long chunkBase(World world, World.Grid grid, int det) {
-        long b = det * 31L + world.tilemapSeq;
+    long chunkBase(World world, World.Grid grid, int det) {
+        long b = det * 31L + world.tilemapSeq + (claims ? 7 : 0) + (proposal == null ? 0 : java.util.Arrays.hashCode(proposal) * 131L);
         for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++) {
                 World.Grid n = dx == 0 && dy == 0 ? grid : world.grid(new Coord(grid.gc.x + dx, grid.gc.y + dy));
@@ -488,6 +498,8 @@ public final class MapPainter {
                 int tint = waterTint(ts.world.tileset(t));
                 if (tint != 0)
                     g.rect(x, y, det, det, tint);
+                if (claims)
+                    claim(g, ts, tx, ty, x, y, det);
                 double f = bakeLight ? ts.light(tx, ty) : 1;
                 if (f < 0.99)
                     g.rect(x, y, det, det, ((int) ((1 - f) * 255) << 24));
@@ -496,6 +508,40 @@ public final class MapPainter {
             }
         }
         return complete;
+    }
+
+    /** A tile's claims: tinted in each claim's colour, with a line where the claim ends. */
+    private void claim(Gfx g, Tiles ts, int tx, int ty, float x, float y, int det) {
+        int o = ts.ol(tx, ty);
+        float w = Math.max(1, det / 7f);
+        for (int b = 0; b < 5; b++) {
+            if ((o & (1 << b)) == 0)
+                continue;
+            int c = CLAIM_COLOURS[b];
+            g.rect(x, y, det, det, (c & 0xffffff) | 0x30000000);
+            int edge = (c & 0xffffff) | 0xd0000000;
+            if ((ts.ol(tx, ty - 1) & (1 << b)) == 0)
+                g.rect(x, y, det, w, edge);
+            if ((ts.ol(tx, ty + 1) & (1 << b)) == 0)
+                g.rect(x, y + det - w, det, w, edge);
+            if ((ts.ol(tx - 1, ty) & (1 << b)) == 0)
+                g.rect(x, y, w, det, edge);
+            if ((ts.ol(tx + 1, ty) & (1 << b)) == 0)
+                g.rect(x + det - w, y, w, det, edge);
+        }
+        int[] pr = proposal;
+        if (pr != null && tx >= pr[0] && tx <= pr[2] && ty >= pr[1] && ty <= pr[3]) {
+            g.rect(x, y, det, det, 0x40ffe040);
+            int edge = 0xe0ffe040;
+            if (ty == pr[1])
+                g.rect(x, y, det, w * 1.5f, edge);
+            if (ty == pr[3])
+                g.rect(x, y + det - w * 1.5f, det, w * 1.5f, edge);
+            if (tx == pr[0])
+                g.rect(x, y, w * 1.5f, det, edge);
+            if (tx == pr[2])
+                g.rect(x + det - w * 1.5f, y, w * 1.5f, det, edge);
+        }
     }
 
     /** The colour of the water's surface over a tile type, or 0 if it isn't water. */

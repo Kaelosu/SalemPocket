@@ -172,6 +172,9 @@ public final class Panels {
         public final List<Input> inputs = new ArrayList<Input>();
         /** Things shown with a count ("spbox": what a quest wants or gives): resource id, count. */
         public final List<int[]> specs = new ArrayList<int[]>();
+        /** Tick boxes and one-of-several choices (a claim's or a village member's rights). */
+        public final List<Check> checks = new ArrayList<Check>();
+        public final List<Picker> pickers = new ArrayList<Picker>();
         /** For a window the app made (no window of the game's): the widget its things are in, to close; else -1. */
         public int holder = -1;
         /** Text it shows (an NPC's words, a record's lines), oldest first; and an NPC's answers to choose from. */
@@ -189,6 +192,76 @@ public final class Panels {
         }
     }
 
+    /** A tick box in a window (a right to give or take away): what it says, whether it's ticked, whether you may. */
+    public static final class Check {
+        public final int id;
+        public final String text;
+        /** What it is: "perm" (a village member's right: bit), "land" (a claim's right for a kin group: bit), "home". */
+        public final String kind;
+        public final int bit;
+        public boolean on, enabled = true;
+
+        Check(int id, String text, String kind, int bit) {
+            this.id = id;
+            this.text = text;
+            this.kind = kind;
+            this.bit = bit;
+        }
+
+        Check copy() {
+            Check c = new Check(id, text, kind, bit);
+            c.on = on;
+            c.enabled = enabled;
+            return c;
+        }
+    }
+
+    /** A choice of one of several (a claim's kin group): its options and which is chosen. */
+    public static final class Picker {
+        public final int id;
+        public final String text;
+        public final String[] options;
+        public int sel;
+
+        Picker(int id, String text, String[] options) {
+            this.id = id;
+            this.text = text;
+            this.options = options;
+        }
+    }
+
+    /** A claim's window ("ui/land"): its land (tiles), the land being staked out, rights by kin group, authority. */
+    static final class Land {
+        final int id;
+        Coord c1, c2, cc1, cc2;
+        final int[] flags = new int[8];
+        int group, auth, acap, drain;
+        boolean offline, home;
+
+        Land(int id) {
+            this.id = id;
+        }
+    }
+
+    /** A village member's rights ("ui/townmemb"): the member, the rights (bits) and whether you may change them. */
+    static final class Member {
+        final int id, kin;
+        int perms;
+        boolean admin, canKick;
+
+        Member(int id, int kin) {
+            this.id = id;
+            this.kin = kin;
+        }
+    }
+
+    /** The desktop's names for a village member's rights, by bit. */
+    public static final String[] MEMBER_RIGHTS = {"Grant citizenship", "Assign permissions", "Manage claims", "Revoke citizenship", "Claim private land",
+                                                  "Theft", "Vandalism", "Building"};
+    /** The order the desktop shows them in. */
+    static final int[] MEMBER_ORDER = {0, 3, 1, 4, 2, 5, 7, 6};
+    public static final String[] KIN_GROUPS = {"White", "Green", "Red", "Blue", "Cyan", "Yellow", "Purple", "Orange"};
+
     /** A button in a window: pressing it sends "activate". */
     public static final class Button {
         public final int id;
@@ -200,6 +273,8 @@ public final class Panels {
         public Object[] args = new Object[0];
         /** A village member's button: their kin id, whose name is its text (-1 for other buttons). */
         public int kin = -1;
+        /** A button the app handles itself ("n", "e", "s", "w", "reset", "buy": staking a claim), or null. */
+        public String local;
 
         Button(int id, String text) {
             this.id = id;
@@ -378,7 +453,7 @@ public final class Panels {
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
         "inv", "isbox", "item", "btn", "cpbtn", "ui/srv", "lbl", "ui/rtext", "spbox", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
-        "sm", "make", "epry", "ui/mailbox"));
+        "sm", "make", "epry", "ui/mailbox", "ui/land", "ui/townmemb"));
 
     private void describeShop(Shop sh, Object[] tt) {
         if (tt == null)
@@ -396,6 +471,81 @@ public final class Panels {
     private final java.util.Set<Integer> villages = new java.util.HashSet<Integer>(), deathWins = new java.util.HashSet<Integer>();
     /** Mail ("ui/mailbox"): widget -> its count, shown as a spec. */
     private final Map<Integer, int[]> mail = new HashMap<Integer, int[]>();
+    final Map<Integer, Land> lands = new HashMap<Integer, Land>();
+    final Map<Integer, Member> members = new HashMap<Integer, Member>();
+
+    private static Button local(int id, String text, String what) {
+        Button b = new Button(id, text);
+        b.local = what;
+        return b;
+    }
+
+    /** Fills a claim window from its state. */
+    void landWin(Land l) {
+        Win w = wins.get(l.id);
+        if (w == null)
+            return;
+        w.labels.clear();
+        w.buttons.clear();
+        w.checks.clear();
+        w.pickers.clear();
+        w.meters.clear();
+        int ow = l.c2.x - l.c1.x + 1, oh = l.c2.y - l.c1.y + 1, nw = l.cc2.x - l.cc1.x + 1, nh = l.cc2.y - l.cc1.y + 1;
+        w.labels.add(new Label(-1, "Area: " + (ow * oh) + " m\u00b2 (" + ow + " \u00d7 " + oh + ")"
+                                   + (nw * nh != ow * oh ? "  \u2192  " + (nw * nh) + " m\u00b2 (" + nw + " \u00d7 " + nh + ")" : "")));
+        w.labels.add(new Label(-1, "Cost: " + (nw * nh - ow * oh)));
+        w.buttons.add(local(l.id, "Extend north", "n"));
+        w.buttons.add(local(l.id, "Extend east", "e"));
+        w.buttons.add(local(l.id, "Extend south", "s"));
+        w.buttons.add(local(l.id, "Extend west", "w"));
+        w.buttons.add(local(l.id, "Reset", "reset"));
+        w.buttons.add(local(l.id, "Buy", "buy"));
+        Button dc = button(l.id, "Declaim", "declaim");
+        dc.confirm = true;
+        w.buttons.add(dc);
+        if (l.acap > 0) {
+            Meter m = new Meter(-3);
+            m.name = "Upkeep " + l.auth + "/" + l.acap + (l.offline ? " (offline)" : "") + " \u00b7 hold silver and use the claim stone to add more";
+            m.values = new int[] {Math.round(100f * l.auth / l.acap)};
+            m.colours = new int[] {l.offline ? 0xffc03030 : 0xff802020};
+            w.meters.add(m);
+        }
+        Picker p = new Picker(l.id, "Rights for the people in your kin list's group:", KIN_GROUPS);
+        p.sel = l.group;
+        w.pickers.add(p);
+        String[] names = {"Trespassing", "Theft", "Vandalism"};
+        for (int i = 0; i < 3; i++) {
+            Check c = new Check(l.id, names[i], "land", 1 << i);
+            c.on = (l.flags[l.group] & (1 << i)) != 0;
+            w.checks.add(c);
+        }
+        Check h = new Check(l.id, "Use as homestead", "home", 0);
+        h.on = l.home;
+        h.enabled = !l.home;
+        w.checks.add(h);
+        version++;
+    }
+
+    /** Puts a village member's rights into the village window. */
+    void memberWin(Win w, Member m) {
+        w.checks.removeIf(c -> c.id == m.id);
+        w.buttons.removeIf(b -> b.id == m.id);
+        w.labels.removeIf(l -> l.id == m.id);
+        String who = m.kin >= 0 && kinName != null ? kinName.apply(m.kin) : null;
+        w.labels.add(new Label(m.id, "Rights of " + (who != null ? who : "this member") + (m.admin ? "" : " (only an administrator may change them)")));
+        for (int b : MEMBER_ORDER) {
+            Check c = new Check(m.id, MEMBER_RIGHTS[b], "perm", 1 << b);
+            c.on = (m.perms & (1 << b)) != 0;
+            c.enabled = m.admin;
+            w.checks.add(c);
+        }
+        if (m.canKick) {
+            Button k = button(m.id, "Revoke citizenship", "kick");
+            k.confirm = true;
+            w.buttons.add(k);
+        }
+        version++;
+    }
     /** The last stall box made in each window (its owner controls follow it), and the box each control is on. */
     private final Map<Integer, Shop> lastStall = new HashMap<Integer, Shop>(), partOf = new HashMap<Integer, Shop>();
     /** Windows the game keeps but shows only when asked (the village window, as the desktop's Town button). */
@@ -653,6 +803,32 @@ public final class Panels {
                 version++;
                 return true;
             }
+            case "ui/land": {
+                /* a claim: its land, made bigger a tile at a time, bought; rights for kin groups; upkeep */
+                Win w = new Win(id);
+                w.caption = "Claim";
+                Land l = new Land(id);
+                l.c1 = cargs.length > 0 && cargs[0] instanceof Coord ? (Coord) cargs[0] : new Coord(0, 0);
+                l.c2 = cargs.length > 1 && cargs[1] instanceof Coord ? (Coord) cargs[1] : l.c1;
+                l.cc1 = l.c1;
+                l.cc2 = l.c2;
+                l.home = cargs.length > 2 && num(cargs[2]) != 0;
+                lands.put(id, l);
+                wins.put(id, w);
+                landWin(l);
+                return true;
+            }
+            case "ui/townmemb": {
+                /* a village member's rights, under the village window's member list */
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                Member m = new Member(id, cargs.length > 0 ? num(cargs[0]) : -1);
+                members.put(id, m);
+                parents.put(id, w.id);
+                memberWin(w, m);
+                return true;
+            }
             case "ui/mailbox": {
                 /* something sent to you: what, how many, and a Receive button */
                 Win w = windowOf(parent);
@@ -754,6 +930,40 @@ public final class Panels {
 
     /** A message to a widget; returns true if this was about one of these (then the screen should look again). */
     boolean message(int id, String name, Object[] args) {
+        Land ld = lands.get(id);
+        if (ld != null) {
+            if (name.equals("upd") && args.length > 1 && args[0] instanceof Coord && args[1] instanceof Coord) {
+                ld.c1 = ld.cc1 = (Coord) args[0];
+                ld.c2 = ld.cc2 = (Coord) args[1];
+            } else if (name.equals("shared") && args.length > 1) {
+                int g = num(args[0]);
+                if (g >= 0 && g < 8)
+                    ld.flags[g] = num(args[1]);
+            } else if (name.equals("auth") && args.length > 3) {
+                ld.auth = num(args[0]);
+                ld.acap = num(args[1]);
+                ld.drain = num(args[2]);
+                ld.offline = num(args[3]) != 0;
+            } else {
+                return false;
+            }
+            landWin(ld);
+            return true;
+        }
+        Member mb = members.get(id);
+        if (mb != null) {
+            if (name.equals("perm") && args.length > 0)
+                mb.perms = num(args[0]);
+            else if (name.equals("adm") && args.length > 0) {
+                mb.admin = (num(args[0]) & 1) != 0;
+                mb.canKick = (num(args[0]) & 2) != 0;
+            } else
+                return false;
+            Integer p = parents.get(id);
+            if (p != null && wins.get(p) != null)
+                memberWin(wins.get(p), mb);
+            return true;
+        }
         if (villages.contains(id) && wins.get(id) != null) {
             Win w = wins.get(id);
             if (name.equals("auth") && args.length > 3) {
@@ -941,6 +1151,19 @@ public final class Panels {
     /** A widget went away; returns true if it was one of these. */
     boolean destroyed(int id) {
         tree.remove(id);
+        lands.remove(id);
+        Member gone = members.remove(id);
+        if (gone != null) {
+            Integer p = parents.remove(id);
+            Win w = p == null ? null : wins.get(p);
+            if (w != null) {
+                w.checks.removeIf(c -> c.id == id);
+                w.buttons.removeIf(b -> b.id == id);
+                w.labels.removeIf(l -> l.id == id);
+            }
+            version++;
+            return true;
+        }
         Shop owner = partOf.remove(id);
         if (owner != null) {
             Object o = inputs.remove(id);
@@ -1233,6 +1456,14 @@ public final class Panels {
         return bins.get(id);
     }
 
+    Win window(int id) {
+        return wins.get(id);
+    }
+
+    Integer parentOf(int id) {
+        return parents.get(id);
+    }
+
     boolean isWindow(int id) {
         return wins.containsKey(id);
     }
@@ -1250,7 +1481,7 @@ public final class Panels {
             if (shut.contains(w.id))
                 continue;
             if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty()
-                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty() && w.specs.isEmpty())
+                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty() && w.specs.isEmpty() && w.checks.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
@@ -1261,6 +1492,7 @@ public final class Panels {
                 nb.msg = b.msg;
                 nb.args = b.args;
                 nb.kin = b.kin;
+                nb.local = b.local;
                 if (b.kin >= 0 && kinName != null) {
                     String kn = kinName.apply(b.kin);
                     nb.text = kn != null ? kn : "(someone not in your kin list)";
@@ -1269,6 +1501,13 @@ public final class Panels {
             }
             for (int[] sp : w.specs)
                 c.specs.add(sp.clone());
+            for (Check x : w.checks)
+                c.checks.add(x.copy());
+            for (Picker x : w.pickers) {
+                Picker np = new Picker(x.id, x.text, x.options);
+                np.sel = x.sel;
+                c.pickers.add(np);
+            }
             for (Label l : w.labels)
                 c.labels.add(new Label(l.id, l.text));
             for (Shop x : w.shops)

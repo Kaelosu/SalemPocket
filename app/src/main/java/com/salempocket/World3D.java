@@ -33,6 +33,8 @@ import salempocket.core.World;
 final class World3D extends FrameLayout implements GlRenderer.Listener {
     final GLSurfaceView gl;
     final GlRenderer renderer;
+    /** The ground's painter (claims shown or not, a claim being staked out). */
+    MapPainter painter;
     final Scene3 scene;
     private final Overlay overlay;
     private final GestureDetector gestures;
@@ -47,7 +49,7 @@ final class World3D extends FrameLayout implements GlRenderer.Listener {
     World3D(Context ctx, World world) {
         super(ctx);
         density = ctx.getResources().getDisplayMetrics().density;
-        MapPainter painter = new MapPainter();
+        painter = new MapPainter();
         painter.looks = App.get().looks;
         painter.cliffRock = false; /* cliffs are cut into the ground with rock walls, as on the desktop */
         painter.bakeLight = false; /* and the 3D view lights slopes itself (shaded twice, cliff tops showed pale) */
