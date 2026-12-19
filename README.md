@@ -1,123 +1,144 @@
-# Salem Pocket (prototype)
+# Salem Pocket
 
-A first Android client for Salem: log in, pick a character, and play on a top-down 2D map. Tap to walk, tap things to
-see what they are, long-press to use them. It runs the game's own network protocol, adapted from DonnEssime's
-Custom-Salem (the client Taipion's is built on). It does not use the desktop client's 3D renderer.
+An unofficial Android client for [Salem](http://www.salemthegame.com/). Log in with your Salem account, pick a
+character, and play in a 3D view like the desktop client's, with controls made for a touch screen. It speaks the
+game's own network protocol, adapted from DonnEssime's Custom-Salem (the client Taipion's is built on), and connects
+only to Salem's own servers.
 
-This is a feasibility prototype. It shows whether the game can be played from Android, and what the next steps cost.
+It is a work in progress made by players, not by the game's makers. Expect rough edges.
 
-## What works (tested here against fake servers that speak the game's protocols)
+## Installing it
 
-- Login over TLS to the login server (`game.salemthegame.com:1871`). The server is checked against the game's own
-  certificates, which ship with the app. "Stay logged in" keeps a login token from the server, never your password.
-- The game session over UDP (`:1870`): reliable messages put back in order and acknowledged, keep-alives, object
-  acknowledgements, a clean logout.
-- The character list, then the game screen.
-- Map grids around you: tile types and heights, drawn by type (water, sand, grass, forest, dirt, rock...) and shaded
-  by slope.
-- Objects: you (teal ring), people (blue, with names), creatures (red), trees, bushes, buildings, items. Walking
-  creatures move smoothly, speech shows, names show.
-- Tap the ground to walk there. Tap an object to see its name and distance. Long-press an object to use it (a right
-  click: open, pick, talk...).
-- Pinch to zoom, drag to look around, "Me" to follow yourself again. The game's messages show above the buttons.
+1. On your phone, open the [latest release](https://github.com/Kaelosu/SalemPocket/releases/latest) and tap the
+   `.apk` file under "Assets".
+2. Open the downloaded file and tap Install. Android asks once to allow installs from your browser or file app.
+   Because the app isn't from the Play Store, Play Protect may also say it doesn't recognise the developer: choose
+   to install anyway.
+3. To update, download the newest `.apk` the same way and install it over the old one. Your settings and saved login
+   are kept. The app doesn't update itself.
 
-New in version 2:
+Only download it from this repository's Releases page.
 
-- **The game's own look.** Ground textures come from the game's resource server
-  (`http://game.salemthegame.com/res/`, the same one the desktop client uses), with the same blends between
-  neighbouring ground types, and a water surface over lakes. Items lying on the ground show their pictures. Everything
-  fetched is kept in the app's cache folder, so it downloads once. "⋯" > "Show plain colours" switches back to the
-  plain colours (lighter on old phones).
-- **The right-click menu.** Long-press something on the map (or choose "Its menu" on an item): the game's menu
-  (Chop, Pick, Open, Eat...) appears as a list. Tap an option, or tap outside to close it.
-- **Your things.** "Things" opens a panel with your inventory, every container you have open (chests, cupboards,
-  carts, with their stockpiles), and your equipment, with the game's item pictures, stack counts and progress bars.
-  - Tap an item to pick it up. It then shows at the top of the screen with "Put away" and "Drop".
-  - With something held: tap a square to put it there (on another item: they swap or stack), tap an equipment slot
-    to wear it, or long-press something on the map to use it on that (fill a bucket, feed a fire...).
-  - Long-press an item for the rest: its own menu, move it between your inventory and the open container, or use the
-    held item on it.
-  - Stockpiles: "Take" one (or "Put" the held one), "In" and "Out" move one between it and your inventory.
-  - "Close" on a container closes it in the game.
+Android 7.0 or newer, with OpenGL ES 2 (any phone from the last several years).
 
-New in version 3:
+## Logging in
 
-- **The 3D view, like the desktop's.** The world is drawn in 3D with OpenGL ES: the ground as hills and hollows
-  painted with the game's tile textures, and every object as the game's own 3D model (buildings, trees at their
-  size, crops at their growth stage, bushes, rocks, furniture, creatures and people from their parts), under the
-  desktop's default camera: looking down at 30 degrees, turned 45 degrees, no perspective. The camera follows you
-  smoothly, as the desktop's does.
-  - Drag sideways to turn the camera round you, pinch (or + and −) to zoom, "Me" to turn back to the usual angle.
-  - Tap the ground to walk, tap something to see what it is, long-press it to use it (or to use what you're
-    holding on it).
-  - Names, speech and where you're walking show over the 3D. Objects whose models are still downloading show as a
-    small dot.
-  - "⋯" > "Show the flat map" switches to the 2D map (and back); the choice is remembered.
-  - Creatures and people are animated with the animations the server chooses (walking, idling, working...),
-    played at their walking speed as the desktop does, and show what they hold and wear at the right bones.
+Enter your Salem account name and password. With **Remember me** ticked, the app asks Salem's login server for a
+login token and keeps that on the phone (never your password). Next time the password box is hidden: just tap
+**Log in**. Tap the "remembered" line to type a password instead for another account, or untick Remember me to forget the saved login. Tap
+the eye in the password box to show what you've typed.
 
+Then pick a character, or make a new one with the game's own character creation.
 
+## Playing
 
-Crafting, combat, chat input, sounds, the game's own lighting (day and night) and water surface, objects that
-animate on their own (gates, fires), and special effects (smoke, sparks). Names come from the game's resource names (for example "oak" or "deer").
+**Moving and looking**
+- The stick (bottom left) walks; the speed buttons above it set crawl, walk, run or sprint. Tap the ground to walk
+  there.
+- Drag to turn the camera round you, pinch to zoom.
+- Tap a thing to see what it is; long-press it (or tap it and press **Use**) for its menu: chop, pick, open, talk...
+- The minimap (top right) shows the land around you, your party in their colours and an arrow to your homestead.
+  Tap it to make it bigger.
 
-## Getting it on your phone (no computer needed)
+**The buttons**
+- ⚒ **Actions**: the game's action menu (build, craft, travel...). Long-press an action and add it to the favourites
+  strip above the stick.
+- 🎒 **Things**: your inventory, equipment and every open container (chests, stalls, stockpiles, a stove's fuel), as
+  tabs. Tap an item for what you can do with it; hold it to pick it up. Close a container's tab with its ✕.
+- 💬 **Chat**: a tab per channel (area, village, party, private talks), with a count of new lines on each.
+- 📜 **Character**: proficiencies (raise them), skills (learn them) and inspiration.
+- 👥 **People**: your kin list (chat, invite, rename, colour groups), your party, and your village's window.
+- ⋯ **More**: settings, the log, and logging out.
 
-Every change pushed to this repository is built on GitHub, and the APK lands on the repository's **Releases** page
-(on GitHub: Releases, on the right, or `https://github.com/Kaelosu/SalemPocket/releases/latest`). On the phone, open
-that page, tap the `.apk` file, then Install (Android asks once to allow installs from the browser). Each build
-installs over the last one. The build also runs the core's tests; if they fail, no APK is published, and the
-"Actions" tab shows why.
+**What it does**
+- The game's own look: ground textures, 3D models and animations, cliffs, mines, houses, the day and night light,
+  sounds and music, fire with smoke and firelight.
+- Buffs, humours, the feasting fork and cravings (gluttony: tap the fork, then the food).
+- Crafting and building: choose a building in the action menu, place its outline (it snaps to tiles; turn it with
+  the buttons), then fill the sign with materials.
+- Items with their real names, purity, uses left, contents (a bucket's litres), clothing slots and bonuses, and the
+  bonuses from everything you wear.
+- NPCs, shops and market stalls (buying, selling, setting your own stall's prices), mail, wills.
+- Your village (members, authority, members' rights), land claims (shown on the ground; extend, buy and set rights
+  for kin groups in a claim's window), party and kin.
+- Combat: the combat bar's moves, and walking with the stick while fighting.
+- The game's hints and tutorial, from the ship to choosing a colony.
 
-If a version installed from Android Studio is already on the phone, uninstall it once first: it was signed with your
-computer's own key. From now on both ways use the project's own test key (`app/salempocket-debug.keystore`).
+**Not there yet**: trading with another player, tracking, the desktop's full world map with markers, health bars
+over creatures, and effects other than fire (weather, chimney smoke...). Desktop plugins and keyboard hotkeys won't
+come to the phone.
 
-## Building it (Android Studio)
+## Settings (⋯)
 
-1. Install Android Studio (any recent version: Koala, Ladybug or later).
-2. File > Open, and pick this `SalemPocket` folder. Let it sync. It downloads the Android build tools and SDK 34 the
-   first time. If it offers to upgrade the Android Gradle plugin, either answer is fine.
-3. Connect your phone with USB debugging on (Settings > About phone > tap "Build number" 7 times, then Developer
-   options > USB debugging), or start an emulator.
-4. Press Run (the green triangle). "Salem Pocket" installs and opens.
+The 3D view or the flat map, the flat map's colours, frames per second (fewer keeps the phone cooler), how the stick
+walks, sound, music, the minimap, the homestead arrow, effects, and land claims on the ground.
 
-To build an APK file instead: Build > Build Bundle(s) / APK(s) > Build APK(s).
+## Your account and privacy
 
-The core (network, map and objects, plain Java) has its own test against fake servers, with no account needed:
-`gradlew :core:coreTest` (pictures of the map land in `core/build/coretest`).
+The app connects to three places, all Salem's own:
+- the login server (`game.salemthegame.com`, port 1871, encrypted), which gets your account name and password or the
+  saved token;
+- the game server it then sends you to (port 1870);
+- the resource server (`game.salemthegame.com/res`), from which it downloads the game's pictures, models and sounds by
+  name. Nothing about you is sent there.
 
-Run it with the game's own files to check those too: `gradlew :core:coreTest -Dsalempocket.realres=FOLDER`, where
-FOLDER holds the unpacked `res` folder of the desktop client's `salem-res.jar` (several folders can be given,
-separated by `;` on Windows). It then also draws `map-textured.png` and the 3D test scenes `scene3d.png` and
-`scene3d-turned.png` with the game's own textures and models, using a small software renderer that draws the same
-lists the phone draws.
+There are no analytics, ads, crash reports or update checks, and no other permissions than internet access. Your
+account name, the saved login token (if you ticked Remember me), settings, favourites and downloaded game files stay
+on the phone, and Android's cloud backup is turned off for the app.
+
+The log (⋯ > Show log) stays on the phone too unless you copy it. It includes your account name and what happens in
+game, so look it over before sharing it.
 
 ## If something goes wrong
 
-Open Logcat in Android Studio and filter for `salempocket`. Every step logs a line: the login connection, the TLS
-check, the account, the game connection, each interface element the server creates, "play", the session ending.
-Send those lines and the step where it stopped.
+Open ⋯ > **Show log**, tap **Copy recent** (the last 60 lines: what just happened) or **Copy all**, and paste it into
+an issue or a message, saying what you did and what you expected.
 
-The likeliest first hurdles:
-- **The login server's certificate.** The app accepts only the game's own certificates (the same file the desktop
-  client uses). If it refuses, the log says "the login server's certificate isn't the game's".
-- **Something the game server sends that this prototype doesn't read yet.** It logs "bad packet" and carries on.
-- **No textures or pictures.** The phone needs to reach `game.salemthegame.com` over plain HTTP (the app allows that
-  one host only). Until they arrive, the map shows plain colours.
+Common things:
+- **"The login server said..."**: a wrong password, or a saved token that expired (the app forgets it and asks for
+  the password).
+- **Plain colours or grey dots instead of the game's look**: the game's files are still downloading, or the phone
+  can't reach `game.salemthegame.com`. They're kept once downloaded.
+- **A window says it has things the app can't show yet**: the log names them. Send it; that's how new windows get
+  added.
 
-## Layout
+## Building it yourself
 
-- `core/`: the game's protocol, map and objects (`Auth`, `Session`, `World`, `Client`), your things and the menu
-  (`Panels`), the game's resource files and their download (`Res`, `ResLoader`), 3D models (`Model`), the 3D scene
-  and camera (`Scene3`, `M4`), and the map painter (`MapPainter`),
-  which draws through a small interface and keeps the map as pictures of 25 x 25 tiles. The phone uses Android's
-  Canvas; the test uses Java 2D.
-- `app/`: the Android app. `LoginActivity`, `CharsActivity`, `GameActivity`, `MapScreen` (the map view),
-  `ThingsPanel` and `ItemGrid` (your things), `World3D` and `GlRenderer` (the 3D view, OpenGL ES 2), all built in
-  code with no extra libraries.
+Every push to `main` is built on GitHub (Actions), the core's tests run, and the APK is published on the Releases
+page. To build on your computer:
+
+1. Install Android Studio, then File > Open this folder and let it sync (it downloads SDK 34 the first time).
+2. Connect a phone with USB debugging on, or start an emulator, and press Run.
+
+The APK is signed with the test key in `app/salempocket-debug.keystore`, so builds from GitHub and from your computer
+install over each other.
+
+The core has its own tests against fake servers that speak the game's protocols, no account needed:
+`gradlew :core:coreTest` (pictures of the map and 3D scenes land in `core/build/coretest`). With the desktop
+client's unpacked `salem-res.jar` they also draw with the game's real textures and models:
+`gradlew :core:coreTest -Dsalempocket.realres=FOLDER`.
+
+## How it's put together
+
+- `core/` (plain Java, tested on a computer):
+  - `Auth`, `Session`, `Msg`: logging in, and the game's messages over UDP.
+  - `Client`: the game's interface: characters, chat, kin, the character sheet, building, feasting, claims and
+    rights.
+  - `Panels`: inventories, containers, shops, windows and item descriptions.
+  - `World`: map grids, objects, buffs, light, party.
+  - `Res`, `ResLoader`: the game's resource files, downloaded and cached.
+  - `Model`, `Pose`, `Scene3`, `Ridges`, `M4`: 3D models, animations, the scene and camera, cliffs.
+  - `MapPainter`: the ground's pictures (and the flat map); `Effects`: fire, smoke and firelight.
+- `app/` (the Android app, built in code with no extra libraries):
+  - `LoginActivity`, `CharsActivity`, `GameActivity`: the screens.
+  - `World3D`, `GlRenderer`: the 3D view (OpenGL ES 2); `MapScreen`, `MiniMap`: the flat map and minimap.
+  - `ThingsPanel`, `ItemGrid`, `ActionsPanel`, `ChatPanel`, `CharPanel`, `KinPanel`, `FeastView`, `StatusIcons`,
+    `HumoursView`, `Joystick`: the panels and controls.
+  - `Sounds`, `Icons`, `SalemLook`, `Ui`: sound and music, pictures, the login screen's look, shared bits.
 
 ## Licence
 
 The core is adapted from the Salem / Haven & Hearth client source (Copyright (C) 2009 Fredrik Tolf and Björn
 Johannessen), via Custom-Salem. Like that source it is under the GNU Lesser General Public License, version 3 (see
 `LGPL-3`, `GPL-3` and `COPYING-Custom-Salem`). The login certificates are the game's own, from the same source.
+Salem and its art belong to its makers; the app downloads them from the game's servers and doesn't include them.
