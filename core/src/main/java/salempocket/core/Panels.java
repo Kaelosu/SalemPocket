@@ -553,9 +553,10 @@ public final class Panels {
                 Shop sh = new Shop(id, type.equals("ui/shopbox") ? "buy" : type.equals("ui/sellbox") ? "sell" : "stall");
                 sh.resId = cargs.length > 0 ? num(cargs[0]) : -1;
                 if (type.equals("ui/pshopbox")) {
-                    sh.price = cargs.length > 1 ? num(cargs[1]) : 0;
-                    sh.per = cargs.length > 2 ? Math.max(1, num(cargs[2])) : 1;
-                    sh.count = cargs.length > 3 ? num(cargs[3]) : -1;
+                    /* resource, how many are in it, price, for how many (hay: 322 left, 10 silver for 1) */
+                    sh.count = cargs.length > 1 ? num(cargs[1]) : -1;
+                    sh.price = cargs.length > 2 ? num(cargs[2]) : 0;
+                    sh.per = cargs.length > 3 ? Math.max(1, num(cargs[3])) : 1;
                     describeShop(sh, cargs.length > 4 && cargs[4] instanceof Object[] ? (Object[]) cargs[4] : null);
                 } else {
                     sh.price = cargs.length > 1 ? num(cargs[1]) : 0;

@@ -238,6 +238,8 @@ public final class Scene3 {
         public final List<Part> solid = new ArrayList<Part>(), late = new ArrayList<Part>();
         /** Objects whose models aren't here yet (game units and id): shown as markers. */
         public final List<World.Gob> waiting = new ArrayList<World.Gob>();
+        /** Every object drawn and where (GL space: x, y, z of its foot, and the top of its model), for effects. */
+        public final List<Object[]> spots = new ArrayList<Object[]>();
         /** Ground detail: pixels per tile in the ground pictures. */
         public int det;
     }
@@ -282,6 +284,8 @@ public final class Scene3 {
                 continue;
             if (!object(f, g, xf, p, now))
                 f.waiting.add(g);
+            float[][] pl = placed.get(g.id);
+            f.spots.add(new Object[] {g, new float[] {(float) p[0], (float) -p[1], z, pl == null || pl.length < 2 || pl[1].length < 6 ? 10 : pl[1][5]}});
         }
         /* a thing being placed (building): drawn where it would go, not tappable */
         World.Gob gh = ghost;

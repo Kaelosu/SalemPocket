@@ -646,6 +646,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         mini.invalidate();
         App.get().sounds().pauseMusic(false);
         if (world3d != null) {
+            world3d.renderer.effects = getSharedPreferences("view", MODE_PRIVATE).getBoolean("effects", true);
             world3d.setClient(c);
             world3d.onResume();
         }
@@ -896,8 +897,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         final boolean musicOn = App.get().sounds().musicOn;
         String musicItem = musicOn ? "Music: on (tap to turn off)" : "Music: off (tap to turn on)";
         String miniItem = mini.getVisibility() == View.VISIBLE ? "Minimap: on (tap to hide)" : "Minimap: off (tap to show)";
+        final boolean fxOn = getSharedPreferences("view", MODE_PRIVATE).getBoolean("effects", true);
+        String fxItem = fxOn ? "Effects (fire, smoke, firelight): on (tap to turn off)" : "Effects (fire, smoke, firelight): off (tap to turn on)";
         String homeItem = mini.showHome ? "Homestead arrow on the minimap: on (tap to hide)" : "Homestead arrow on the minimap: off (tap to show)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, homeItem, "Log out"}, (d, w) -> {
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, homeItem, fxItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -933,6 +936,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 mini.showHome = !mini.showHome;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("homeArrow", mini.showHome).apply();
                 mini.invalidate();
+            } else if (w == 10) {
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("effects", !fxOn).apply();
+                if (world3d != null)
+                    world3d.renderer.effects = !fxOn;
             } else {
                 confirmLogout();
             }

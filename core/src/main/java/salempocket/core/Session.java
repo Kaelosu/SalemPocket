@@ -557,11 +557,15 @@ public final class Session {
                                 g.zoff = z;
                             break;
                         }
-                        case OD_LUMIN:
-                            m.coord();
-                            m.uint16();
-                            m.uint8();
+                        case OD_LUMIN: {
+                            Coord off = m.coord();
+                            int sz = m.uint16(), str = m.uint8();
+                            if (g != null) {
+                                g.lumin = new int[] {off.x, off.y, sz, str};
+                                g.looks++;
+                            }
                             break;
+                        }
                         case OD_AVATAR:
                             while (m.uint16() != 65535) {
                                 /* layers */

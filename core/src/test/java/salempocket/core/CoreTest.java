@@ -662,7 +662,7 @@ public class CoreTest {
         f.rel(70, newwdg(70, "wnd", 3, new Object[] {new Coord(50, 50)}, new Coord(300, 200), "Trader"),
               newwdg(71, "ui/shopbox:2", 70, new Object[] {new Coord(0, 0)}, 21, 15, new Object[] {new Object[] {30, "Carrot"}}),
               newwdg(72, "ui/sellbox", 70, new Object[] {new Coord(0, 40)}, 20, 4),
-              newwdg(73, "ui/pshopbox", 70, new Object[] {new Coord(0, 80)}, 20, 30, 2, 5),
+              newwdg(73, "ui/pshopbox", 70, new Object[] {new Coord(0, 80)}, 20, 5, 30, 2),
               wdgmsg(73, "n", 4),
               new Msg(Msg.RMSG_BUFF).addstring("set").addint32(7).adduint16(21).addstring("Well fed").addint32(50).addint32(3).addint32(-1)
                   .addint32(-1).adduint8(1),
@@ -877,6 +877,7 @@ public class CoreTest {
               && stb.parts.get(1) instanceof Panels.Label && ((Panels.Label) stb.parts.get(1)).text.equals("for") && stb.parts.get(2) instanceof Panels.Input
               && stb.parts.get(3) instanceof Panels.Button && ((Panels.Button) stb.parts.get(3)).text.equals("Delete pile"),
               "the box's own controls are on its row: " + stb.parts.size());
+        check(stb.count == 31 && stb.price == 10 && stb.per == 1, "the box: 31 left, 10 silver for 1");
         check(stall.inputs.isEmpty() && stall.labels.isEmpty() && stall.buttons.isEmpty() && stall.shops.get(1).parts.isEmpty(),
               "not loose in the window");
         c.submit((Panels.Input) stb.parts.get(0), "25");
@@ -896,6 +897,23 @@ public class CoreTest {
         Panels.Item gem = new Panels.Item(-1);
         Panels.describe(gem, new Object[] {new Object[] {64, 80, 95, "thread", new Object[] {new Object[] {61, "Feasting", 12}}}}, nm::get);
         check(gem.slotMin == 0.8 && gem.bonuses.get("Feasting") == 12, "a thing to slot: its difficulty and bonuses");
+        System.out.println("G19. effects: fire, sparks, smoke and firelight on what gives light");
+        Effects fx = new Effects(null, new World());
+        World.Gob burning = new World.Gob(5000, 0);
+        burning.lumin = new int[] {0, 0, 30, 255};
+        World.Gob cold = new World.Gob(5001, 0);
+        List<Object[]> spots = new ArrayList<Object[]>();
+        spots.add(new Object[] {burning, new float[] {100, -100, 5, 8}});
+        spots.add(new Object[] {cold, new float[] {200, -100, 5, 8}});
+        long t0 = 1000000;
+        for (int i = 0; i <= 30; i++)
+            fx.step(spots, t0 + i * 33);
+        check(fx.count > 10 && fx.lightCount == 1 && Math.abs(fx.lights[0] - 100) < 1e-3, "a fire burns where light is given, not elsewhere: " + fx.count);
+        boolean byIt = true;
+        for (int i = 0; i < fx.count; i++)
+            byIt &= Math.abs(fx.points[i * Effects.STRIDE] - 100) < 30;
+        check(byIt, "its particles stay by it");
+        check(!Effects.lit(new byte[] {0}) && Effects.lit(new byte[] {1}) && Effects.fireName("gfx/terobjs/fireplace"), "lit or not, and a fire's name");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

@@ -13,7 +13,7 @@ android {
         /* builds on GitHub number themselves, so each one installs over the last */
         def run = System.getenv('GITHUB_RUN_NUMBER')
         versionCode run != null ? 100 + run.toInteger() : 4
-        versionName run != null ? "0.22-prototype (build ${run})" : '0.22-prototype'
+        versionName run != null ? "0.23-prototype (build ${run})" : '0.23-prototype'
     }
 
     /*

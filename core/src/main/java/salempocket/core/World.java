@@ -79,6 +79,8 @@ public final class World {
         public int looks;
         /** Effects on it (climbing, a glow, a sound...): overlay id to [resource id, sprite data bytes..., start time]. */
         public java.util.Map<Integer, Object[]> overlays = java.util.Collections.emptyMap();
+        /** OD_LUMIN: it gives light (a fire, a torch): offset x, y, size, strength; or null. */
+        public int[] lumin;
 
         /** A thing that isn't in the world (a building's outline while placing it). */
         public static Gob ghost(int resId, byte[] sdt, Coord rc, double angle) {
@@ -142,6 +144,7 @@ public final class World {
             g.tposeCount = tposeCount;
             g.looks = looks;
             g.overlays = overlays;
+            g.lumin = lumin;
             return g;
         }
     }

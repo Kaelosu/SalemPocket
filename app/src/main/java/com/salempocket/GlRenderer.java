@@ -37,10 +37,27 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     }
 
     /* invariant: a body and the clothes painted over it land on exactly the same depths, so the clothes show */
-    private static final String VS = "invariant gl_Position;\n" + "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform vec3 u_amb, u_dif;\n" + "uniform float u_unlit;\n"
+    private static final String VS = "invariant gl_Position;\n" + "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform vec3 u_amb, u_dif;\n" + "uniform float u_unlit;\n" + "uniform vec4 u_lp[4];\n" + "uniform vec3 u_lc[4];\n"
         + "attribute vec3 a_pos;\n" + "attribute vec3 a_nrm;\n" + "attribute vec2 a_uv;\n" + "varying vec2 v_uv;\n" + "varying vec3 v_light;\n"
         + "void main() {\n" + "  gl_Position = u_mvp * vec4(a_pos, 1.0);\n" + "  vec3 n = normalize((u_model * vec4(a_nrm, 0.0)).xyz);\n"
-        + "  float d = max(dot(n, u_sun), 0.0);\n" + "  v_light = mix(min(u_amb + u_dif * d, vec3(1.25)), vec3(1.0), u_unlit);\n" + "  v_uv = a_uv;\n" + "}\n";
+        + "  float d = max(dot(n, u_sun), 0.0);\n" + "  vec3 wp = (u_model * vec4(a_pos, 1.0)).xyz;\n" + "  vec3 pl = vec3(0.0);\n"
+        + "  for (int i = 0; i < 4; i++) {\n" + "    vec3 dl = u_lp[i].xyz - wp;\n" + "    float at = max(0.0, 1.0 - length(dl) / max(u_lp[i].w, 0.001));\n"
+        + "    pl += u_lc[i] * at * at * (0.35 + 0.65 * max(dot(n, normalize(dl + vec3(0.0, 0.0, 0.001))), 0.0));\n" + "  }\n"
+        + "  v_light = mix(min(u_amb + u_dif * d + pl, vec3(1.25)), vec3(1.0), u_unlit);\n" + "  v_uv = a_uv;\n" + "}\n";
+    /* particles: round soft points, sized by the view's zoom; additive (fire) or see-through (smoke), premultiplied */
+    private static final String PVS = "uniform mat4 u_vp;\n" + "uniform float u_scale;\n" + "attribute vec3 a_p;\n" + "attribute float a_s;\n"
+        + "attribute vec4 a_c;\n" + "attribute float a_add;\n" + "varying vec4 v_c;\n" + "varying float v_add;\n" + "void main() {\n"
+        + "  gl_Position = u_vp * vec4(a_p, 1.0);\n" + "  gl_PointSize = clamp(u_scale * a_s, 1.0, 96.0);\n" + "  v_c = a_c;\n" + "  v_add = a_add;\n" + "}\n";
+    private static final String PFS = "precision mediump float;\n" + "varying vec4 v_c;\n" + "varying float v_add;\n" + "void main() {\n"
+        + "  float d = length(gl_PointCoord - vec2(0.5)) * 2.0;\n" + "  float a = v_c.a * (1.0 - smoothstep(0.25, 1.0, d));\n"
+        + "  gl_FragColor = vec4(v_c.rgb * a, a * (1.0 - v_add));\n" + "}\n";
+    private int pprog, paP, paS, paC, paAdd, puVp, puScale, uLp, uLc;
+    private java.nio.FloatBuffer pbuf;
+    private salempocket.core.Effects fx;
+    private Client fxFor;
+    /** Effects on (a setting). */
+    volatile boolean effects = true;
+
     private static final String FS = "precision mediump float;\n" + "uniform sampler2D u_tex;\n" + "uniform vec4 u_col;\n" + "uniform float u_hastex, u_clip;\n"
         + "varying vec2 v_uv;\n" + "varying vec3 v_light;\n" + "void main() {\n"
         + "  vec4 c = u_hastex > 0.5 ? texture2D(u_tex, v_uv) : u_col;\n" + "  if (c.a < u_clip) discard;\n"
@@ -93,6 +110,16 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         uCol = GLES20.glGetUniformLocation(prog, "u_col");
         uHasTex = GLES20.glGetUniformLocation(prog, "u_hastex");
         uClip = GLES20.glGetUniformLocation(prog, "u_clip");
+        uLp = GLES20.glGetUniformLocation(prog, "u_lp");
+        uLc = GLES20.glGetUniformLocation(prog, "u_lc");
+        pprog = program(PVS, PFS);
+        paP = GLES20.glGetAttribLocation(pprog, "a_p");
+        paS = GLES20.glGetAttribLocation(pprog, "a_s");
+        paC = GLES20.glGetAttribLocation(pprog, "a_c");
+        paAdd = GLES20.glGetAttribLocation(pprog, "a_add");
+        puVp = GLES20.glGetUniformLocation(pprog, "u_vp");
+        puScale = GLES20.glGetUniformLocation(pprog, "u_scale");
+        pbuf = ByteBuffer.allocateDirect(salempocket.core.Effects.MAX * salempocket.core.Effects.STRIDE * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         Bitmap b = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
         b.eraseColor(0xff4a4a3a);
         blank = upload(b, false);
@@ -186,7 +213,27 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         Client.Placing pl = c.placing();
         scene.ghost = pl == null || pl.rc == null ? null : World.Gob.ghost(pl.resId, pl.sdt, pl.rc, pl.angle);
         Scene3.Frame f = scene.build(c.player(), t0);
+        if (fx == null || fxFor != c) {
+            fx = new salempocket.core.Effects(scene.looks, c.world);
+            fxFor = c;
+        }
+        fx.on = effects;
+        fx.step(f.spots, t0);
         GLES20.glUseProgram(prog);
+        float[] lp = new float[16], lc = new float[12];
+        for (int i = 0; i < fx.lightCount; i++) {
+            lp[i * 4] = fx.lights[i * 7];
+            lp[i * 4 + 1] = fx.lights[i * 7 + 1];
+            lp[i * 4 + 2] = fx.lights[i * 7 + 2];
+            lp[i * 4 + 3] = fx.lights[i * 7 + 3];
+            /* fires light things most at night: less by day */
+            float k = amb == null ? 0.6f : Math.max(0.25f, 1.1f - Math.max(amb[0], Math.max(amb[1], amb[2])));
+            lc[i * 3] = fx.lights[i * 7 + 4] * k;
+            lc[i * 3 + 1] = fx.lights[i * 7 + 5] * k;
+            lc[i * 3 + 2] = fx.lights[i * 7 + 6] * k;
+        }
+        GLES20.glUniform4fv(uLp, 4, lp, 0);
+        GLES20.glUniform3fv(uLc, 4, lc, 0);
         daylight(c);
         if (sun != null) {
             GLES20.glUniform3f(uSun, sun[0], sun[1], sun[2]);
@@ -226,15 +273,49 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glDepthMask(false);
         for (Scene3.Part p : f.late)
             part(p, true);
-        GLES20.glDepthMask(true);
-        GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glDisableVertexAttribArray(aPos);
         GLES20.glDisableVertexAttribArray(aNrm);
         GLES20.glDisableVertexAttribArray(aUv);
+        particles();
+        GLES20.glDepthMask(true);
+        GLES20.glDisable(GLES20.GL_BLEND);
         if (frameNo % 300 == 0)
             sweep();
         if (listener != null)
             listener.drawn(scene, f);
+    }
+
+    /** Fire, sparks and smoke, over everything else but behind what's in front of them. */
+    private void particles() {
+        if (fx == null || fx.count == 0)
+            return;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glUseProgram(pprog);
+        GLES20.glUniformMatrix4fv(puVp, 1, false, scene.vp, 0);
+        GLES20.glUniform1f(puScale, scene.proj[0] * scene.w / 2f);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        pbuf.clear();
+        pbuf.put(fx.points, 0, fx.count * salempocket.core.Effects.STRIDE);
+        int st = salempocket.core.Effects.STRIDE * 4;
+        GLES20.glEnableVertexAttribArray(paP);
+        GLES20.glEnableVertexAttribArray(paS);
+        GLES20.glEnableVertexAttribArray(paC);
+        GLES20.glEnableVertexAttribArray(paAdd);
+        pbuf.position(0);
+        GLES20.glVertexAttribPointer(paP, 3, GLES20.GL_FLOAT, false, st, pbuf);
+        pbuf.position(3);
+        GLES20.glVertexAttribPointer(paS, 1, GLES20.GL_FLOAT, false, st, pbuf);
+        pbuf.position(4);
+        GLES20.glVertexAttribPointer(paC, 4, GLES20.GL_FLOAT, false, st, pbuf);
+        pbuf.position(8);
+        GLES20.glVertexAttribPointer(paAdd, 1, GLES20.GL_FLOAT, false, st, pbuf);
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, fx.count);
+        GLES20.glDisableVertexAttribArray(paP);
+        GLES20.glDisableVertexAttribArray(paS);
+        GLES20.glDisableVertexAttribArray(paC);
+        GLES20.glDisableVertexAttribArray(paAdd);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glUseProgram(prog);
     }
 
     /** The camera follows you, easing towards you as the desktop's default camera does. */

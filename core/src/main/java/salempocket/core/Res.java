@@ -124,7 +124,7 @@ public final class Res {
     volatile Object model;
 
     static final java.util.Set<String> MODEL_LAYERS = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "vbuf", "mesh", "mat", "mat2", "tex", "skel", "skan", "boneoff", "neg", "code", "codeentry", "rlink", "audio", "audio2"));
+        "vbuf", "mesh", "mat", "mat2", "tex", "skel", "skan", "boneoff", "neg", "code", "codeentry", "rlink", "audio", "audio2", "light"));
 
     @SuppressWarnings("unchecked")
     private Res(String name, int version, List<Image> images, List<Tile> tiles, String tooltip, List<String> layers,
