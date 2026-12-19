@@ -15,7 +15,7 @@ import salempocket.core.World;
 
 /**
  * The minimap, top right like the desktop's: the ground around you (north up), you in the middle, your party in their
- * colours, and an arrow at the edge toward your homestead with how far it is. Tap it to make it bigger or smaller.
+ * colours, and (if on) an arrow at the edge toward your homestead. Tap it to make it bigger or smaller.
  */
 final class MiniMap extends View {
     private final MapPainter painter = new MapPainter();
@@ -26,6 +26,8 @@ final class MiniMap extends View {
     Client client;
     /** Big (true) or small. */
     boolean big;
+    /** The arrow toward your homestead (a setting). */
+    boolean showHome = true;
     Runnable onResize;
 
     MiniMap(Context c) {
@@ -89,7 +91,7 @@ final class MiniMap extends View {
                 edgeDot(canvas, painter.sx(x), painter.sy(y), m.color | 0xff000000, w, h);
             }
             /* your homestead: an arrow at the edge if it's off the map, and how far */
-            Coord home = c.home();
+            Coord home = showHome ? c.home() : null;
             if (home != null) {
                 float hx = painter.sx(home.x), hy = painter.sy(home.y);
                 if (hx >= 0 && hy >= 0 && hx <= w && hy <= h) {
@@ -107,14 +109,6 @@ final class MiniMap extends View {
                     paint.setColor(0xfffacc15);
                     canvas.drawPath(a, paint);
                 }
-                double tiles = Math.hypot(home.x - painter.cx, home.y - painter.cy) / 11.0;
-                String d = "\u2302 " + (tiles >= 1000 ? String.format(java.util.Locale.ROOT, "%.1fk", tiles / 1000) : String.valueOf((int) tiles));
-                paint.setTextSize(11 * density);
-                paint.setColor(0xcc0d1117);
-                float tw = paint.measureText(d);
-                canvas.drawRoundRect(new RectF(4 * density, h - 18 * density, 10 * density + tw, h - 3 * density), 4 * density, 4 * density, paint);
-                paint.setColor(0xfffacc15);
-                canvas.drawText(d, 7 * density, h - 6 * density, paint);
             }
         }
         canvas.restore();

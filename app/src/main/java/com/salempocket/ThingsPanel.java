@@ -331,8 +331,62 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 else if (sh.resId >= 0)
                     r.addView(small("Take", v -> client.shopTake(sh)));
             }
-            body.addView(r);
+            LinearLayout card = new LinearLayout(ctx);
+            card.setOrientation(VERTICAL);
+            card.setBackground(Ui.box(ctx, Ui.FIELD, Ui.LINE, 10));
+            card.setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 6), Ui.dp(ctx, 8), Ui.dp(ctx, 6));
+            card.addView(r);
+            if (!sh.parts.isEmpty())
+                card.addView(ownerRow(sh));
+            LayoutParams cp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            cp.setMargins(0, Ui.dp(ctx, 3), 0, Ui.dp(ctx, 3));
+            body.addView(card, cp);
         }
+    }
+
+    /** Your own stall's controls for a box, as on the desktop's row: two boxes with 'for' between, and Delete pile. */
+    private View ownerRow(Panels.Shop sh) {
+        Context ctx = getContext();
+        LinearLayout r = new LinearLayout(ctx);
+        r.setOrientation(HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(ctx, 4), 0, 0);
+        r.addView(Ui.label(ctx, "Price ", 13, Ui.TEXT2, false));
+        int boxes = 0;
+        for (Object o : sh.parts) {
+            if (o instanceof Panels.Input) {
+                final Panels.Input in = (Panels.Input) o;
+                final android.widget.EditText e = new android.widget.EditText(ctx);
+                e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                e.setSingleLine(true);
+                e.setText(in.text);
+                e.setTextSize(14);
+                e.setTextColor(Ui.TEXT);
+                e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                e.setOnEditorActionListener((v, a, k) -> {
+                    client.submit(in, e.getText().toString().trim());
+                    return false;
+                });
+                e.setOnFocusChangeListener((v, f) -> {
+                    if (!f && !e.getText().toString().trim().equals(in.text))
+                        client.submit(in, e.getText().toString().trim());
+                });
+                e.setBackground(Ui.box(ctx, Ui.BG, Ui.LINE, 6));
+                e.setPadding(Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6), 0);
+                r.addView(e, new LayoutParams(Ui.dp(ctx, 64), Ui.dp(ctx, 38)));
+                boxes++;
+            } else if (o instanceof Panels.Label) {
+                TextView t = Ui.label(ctx, " " + ((Panels.Label) o).text + " ", 13, Ui.TEXT, false);
+                r.addView(t);
+            }
+        }
+        r.addView(new View(ctx), new LayoutParams(0, 1, 1));
+        for (Object o : sh.parts)
+            if (o instanceof Panels.Button) {
+                final Panels.Button b = (Panels.Button) o;
+                r.addView(small(b.text, v -> pressConfirmed(ctx, client, b)));
+            }
+        return r;
     }
 
     /** Presses a button, asking first if the game wants it confirmed (Purge, Abandon). */
@@ -504,6 +558,26 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 row.addView(slot(slots.get(k), view.equipment.get(slots.get(k)), holding), new LayoutParams(0, Ui.dp(ctx, 56), 1));
             body.addView(row);
         }
+        /* what all you wear gives (the artifice bonuses), added up as the desktop's equipment tooltip does */
+        java.util.Map<Integer, Panels.Item> worn = new java.util.LinkedHashMap<Integer, Panels.Item>();
+        for (Panels.Item it : view.equipment.values())
+            worn.put(it.id, it);
+        java.util.Map<String, Integer> total = totalBonuses(worn.values());
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(VERTICAL);
+        card.setBackground(Ui.box(ctx, Ui.FIELD, Ui.LINE, 8));
+        card.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 6), Ui.dp(ctx, 10), Ui.dp(ctx, 8));
+        card.addView(Ui.label(ctx, "Bonuses from what you wear", 13, Ui.TEXT2, true));
+        if (total.isEmpty()) {
+            card.addView(Ui.label(ctx, "None. (Tap a piece of clothing, then \u201cSlots & bonuses\u201d, to see its slots.)", 12, Ui.TEXT2, false));
+        } else {
+            StringBuilder bt = new StringBuilder();
+            bonusLines(bt, total, "");
+            card.addView(Ui.label(ctx, bt.toString().trim(), 13, Ui.TEXT, false));
+        }
+        LayoutParams cdp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        cdp.setMargins(Ui.dp(ctx, 2), Ui.dp(ctx, 8), Ui.dp(ctx, 2), 0);
+        body.addView(card, cdp);
         if (holding) {
             Button any = Ui.button(ctx, "Wear what you're holding", true);
             any.setOnClickListener(x -> client.equip(-1));
@@ -641,11 +715,15 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             t.append(" \u00b7 Holds ").append(it.contents);
         for (String i : it.info)
             t.append(" \u00b7 ").append(i);
+        if (it.slots >= 0)
+            t.append(" \u00b7 ").append(it.slotted.size()).append(" of ").append(it.slots).append(it.slots == 1 ? " slot" : " slots").append(" filled");
         selName.setText(t.toString());
         selName.setTextColor(Ui.TEXT);
         selName.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         boolean inContainer = !tab.equals("inv") && !tab.equals("equ");
         boolean anyOther = !view.windows.isEmpty() || it.eq != null;
+        if (it.slots >= 0 || !it.bonuses.isEmpty() || it.slotMin >= 0)
+            act(it.slots >= 0 ? "Slots & bonuses" : "Bonuses", false, () -> details(getContext(), client, it));
         if (holding)
             act("Use " + Icons.name(client, view.hand) + " on it", true, () -> client.useHeldOn(it));
         /* the game's own options for it, as buttons: Eat, Drink, Study, Split, Open... */
@@ -671,6 +749,66 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             act("Drop", false, () -> client.drop(it));
             act("Drop all like this", false, () -> client.dropAllLike(it));
         }
+    }
+
+    /** What the desktop's tooltip shows of clothing: its slots and what's in them, gilding, and the bonuses. */
+    static void details(Context ctx, Client c, Panels.Item it) {
+        StringBuilder t = new StringBuilder();
+        if (it.slots >= 0) {
+            t.append("Slots: ").append(it.slotted.size()).append(" of ").append(it.slots).append(" filled\n");
+            if (it.gildMin >= 0)
+                t.append("Gilding difficulty: ").append(range(it.gildMin, it.gildMax)).append('\n');
+            if (!it.gildKinds.isEmpty())
+                t.append("Suits: ").append(proficiencies(it.gildKinds)).append('\n');
+            for (Panels.Slotted sl : it.slotted) {
+                t.append("\n\u25c6 ").append(Icons.name(c.world.resName(sl.resId))).append('\n');
+                bonusLines(t, sl.bonuses, "    ");
+            }
+            if (it.slotted.size() < it.slots)
+                t.append("\n").append(it.slots - it.slotted.size()).append(it.slots - it.slotted.size() == 1 ? " empty slot" : " empty slots").append('\n');
+        }
+        if (it.slotMin >= 0)
+            t.append("Can be slotted into clothing \u00b7 difficulty ").append(range(it.slotMin, it.slotMax)).append('\n');
+        if (!it.bonuses.isEmpty()) {
+            t.append(it.slots >= 0 ? "\nIts own bonuses:\n" : "Bonuses:\n");
+            bonusLines(t, it.bonuses, "    ");
+        }
+        java.util.Map<String, Integer> total = totalBonuses(java.util.Collections.singletonList(it));
+        if (it.slots >= 0 && !total.isEmpty() && !it.slotted.isEmpty()) {
+            t.append("\nAltogether:\n");
+            bonusLines(t, total, "    ");
+        }
+        new android.app.AlertDialog.Builder(ctx).setTitle(Icons.name(c, it)).setMessage(t.toString().trim()).setPositiveButton("OK", null).show();
+    }
+
+    private static String range(double a, double b) {
+        int x = (int) Math.round(a * 100), y = (int) Math.round(b * 100);
+        return x == y ? String.valueOf(x) : x + " to " + y;
+    }
+
+    private static String proficiencies(List<String> codes) {
+        StringBuilder b = new StringBuilder();
+        for (String k : codes)
+            b.append(b.length() > 0 ? ", " : "").append(Client.proficiencyName(k));
+        return b.toString();
+    }
+
+    private static void bonusLines(StringBuilder t, java.util.Map<String, Integer> m, String indent) {
+        for (java.util.Map.Entry<String, Integer> e : m.entrySet())
+            t.append(indent).append(e.getKey()).append(": ").append(e.getValue() >= 0 ? "+" : "").append(e.getValue()).append('\n');
+    }
+
+    /** Bonuses of items and what's slotted into them, added up. */
+    static java.util.Map<String, Integer> totalBonuses(java.util.Collection<Panels.Item> items) {
+        java.util.Map<String, Integer> m = new java.util.TreeMap<String, Integer>();
+        for (Panels.Item it : items) {
+            for (java.util.Map.Entry<String, Integer> e : it.bonuses.entrySet())
+                m.merge(e.getKey(), e.getValue(), Integer::sum);
+            for (Panels.Slotted sl : it.slotted)
+                for (java.util.Map.Entry<String, Integer> e : sl.bonuses.entrySet())
+                    m.merge(e.getKey(), e.getValue(), Integer::sum);
+        }
+        return m;
     }
 
     private static boolean hasOpen(List<String> o) {

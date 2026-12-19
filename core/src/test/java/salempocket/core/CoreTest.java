@@ -855,6 +855,47 @@ public class CoreTest {
         c.leaveParty();
         check(waitFor(() -> f.wdgmsgs().contains("135 recv []") && f.wdgmsgs().contains("130 inv [7]") && f.wdgmsgs().contains("132 leave []"), 2000),
               "receiving mail, inviting kin, leaving the party");
+        System.out.println("G18. your stall's rows (price boxes on each), clothing slots and bonuses");
+        f.rel(134, newwdg(140, "wnd", 3, new Object[] {"misc", new Coord(0, 0)}, new Coord(0, 0), "Buy"),
+              newwdg(141, "ui/pshopbox:22", 140, new Object[] {"0_c"}, 45, 31, 10, 1, new Object[] {}),
+              newwdg(142, "text", 140, new Object[] {new Coord(0, 0)}, 40, "31"), newwdg(143, "lbl", 140, new Object[] {"x", 142}, "for"),
+              newwdg(144, "text", 140, new Object[] {new Coord(0, 0)}, 40, "10"), newwdg(145, "cpbtn", 140, new Object[] {new Coord(0, 0)}),
+              wdgmsg(145, "tip", "Delete all items in this pile."), newwdg(146, "ui/pshopbox:22", 140, new Object[] {"0!w", 141}, -1, 0, 0, 1));
+        /* seq 134-141 */
+        check(waitFor(() -> {
+            for (Panels.Win w : c.panels().windows)
+                if (w.id == 140 && w.shops.size() == 2)
+                    return true;
+            return false;
+        }, 2000), "the stall window with its two boxes");
+        Panels.Win stall = null;
+        for (Panels.Win w : c.panels().windows)
+            if (w.id == 140)
+                stall = w;
+        Panels.Shop stb = stall.shops.get(0);
+        check(stb.parts.size() == 4 && stb.parts.get(0) instanceof Panels.Input && ((Panels.Input) stb.parts.get(0)).text.equals("31")
+              && stb.parts.get(1) instanceof Panels.Label && ((Panels.Label) stb.parts.get(1)).text.equals("for") && stb.parts.get(2) instanceof Panels.Input
+              && stb.parts.get(3) instanceof Panels.Button && ((Panels.Button) stb.parts.get(3)).text.equals("Delete pile"),
+              "the box's own controls are on its row: " + stb.parts.size());
+        check(stall.inputs.isEmpty() && stall.labels.isEmpty() && stall.buttons.isEmpty() && stall.shops.get(1).parts.isEmpty(),
+              "not loose in the window");
+        c.submit((Panels.Input) stb.parts.get(0), "25");
+        check(waitFor(() -> f.wdgmsgs().contains("142 activate [25]"), 2000), "setting the price");
+        java.util.Map<Integer, String> nm = new java.util.HashMap<Integer, String>();
+        nm.put(60, "ui/tt/slots");
+        nm.put(61, "ui/tt/dattr");
+        nm.put(62, "ui/tt/defn");
+        nm.put(64, "ui/tt/slot");
+        Panels.Item coat = new Panels.Item(-1);
+        Panels.describe(coat, new Object[] {new Object[] {62},
+            new Object[] {60, 3, 80, 95, "thread", "spice", 1, 0, 63, new Object[] {new Object[] {61, "Common combat defence", 5, "Feasting", 12}}},
+            new Object[] {61, "Productivity", 4}}, nm::get);
+        check(coat.slots == 3 && coat.slotted.size() == 1 && coat.slotted.get(0).resId == 63 && coat.slotted.get(0).bonuses.get("Feasting") == 12
+              && Math.abs(coat.gildMin - 0.8) < 1e-9 && coat.gildKinds.equals(Arrays.asList("thread", "spice")) && coat.bonuses.get("Productivity") == 4,
+              "clothing: 3 slots, what's in one and its bonuses, gilding, its own bonus");
+        Panels.Item gem = new Panels.Item(-1);
+        Panels.describe(gem, new Object[] {new Object[] {64, 80, 95, "thread", new Object[] {new Object[] {61, "Feasting", 12}}}}, nm::get);
+        check(gem.slotMin == 0.8 && gem.bonuses.get("Feasting") == 12, "a thing to slot: its difficulty and bonuses");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

@@ -27,6 +27,9 @@ final class KinPanel extends LinearLayout {
         void closeKin();
 
         void openChatSoon();
+
+        /** Shows the village window, opened at its tab. */
+        void openVillage();
     }
 
     private final Listener listener;
@@ -73,10 +76,7 @@ final class KinPanel extends LinearLayout {
 
         if (c.hasVillage()) {
             Button vb = Ui.button(ctx, "\uD83C\uDFE0  Your village", true);
-            vb.setOnClickListener(v -> {
-                c.showVillage();
-                listener.closeKin();
-            });
+            vb.setOnClickListener(v -> listener.openVillage());
             LayoutParams vp = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(ctx, 46));
             vp.setMargins(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4));
             list.addView(vb, vp);

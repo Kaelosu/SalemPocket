@@ -226,6 +226,18 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             }
 
             @Override
+            public void openVillage() {
+                GameActivity.this.closeKin();
+                Client c = App.get().client;
+                if (c == null)
+                    return;
+                int vid = c.showVillage();
+                if (vid >= 0)
+                    things.tab = "win:" + vid;
+                openPanel();
+            }
+
+            @Override
             public void openChatSoon() {
                 GameActivity.this.closeKin();
                 tick.postDelayed(GameActivity.this::openChat, 700);
@@ -525,6 +537,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         /* the minimap, left of those buttons (tap: bigger or smaller) */
         mini = new MiniMap(this);
         mini.onResize = this::sizeMini;
+        mini.showHome = getSharedPreferences("view", MODE_PRIVATE).getBoolean("homeArrow", true);
         mini.setVisibility(getSharedPreferences("view", MODE_PRIVATE).getBoolean("minimap", true) ? View.VISIBLE : View.GONE);
         rightCol.addView(mini);
         sizeMini();
@@ -883,7 +896,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         final boolean musicOn = App.get().sounds().musicOn;
         String musicItem = musicOn ? "Music: on (tap to turn off)" : "Music: off (tap to turn on)";
         String miniItem = mini.getVisibility() == View.VISIBLE ? "Minimap: on (tap to hide)" : "Minimap: off (tap to show)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, "Log out"}, (d, w) -> {
+        String homeItem = mini.showHome ? "Homestead arrow on the minimap: on (tap to hide)" : "Homestead arrow on the minimap: off (tap to show)";
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, homeItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -915,6 +929,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 boolean show = mini.getVisibility() != View.VISIBLE;
                 mini.setVisibility(show ? View.VISIBLE : View.GONE);
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("minimap", show).apply();
+            } else if (w == 9) {
+                mini.showHome = !mini.showHome;
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("homeArrow", mini.showHome).apply();
+                mini.invalidate();
             } else {
                 confirmLogout();
             }

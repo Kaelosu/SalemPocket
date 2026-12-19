@@ -48,6 +48,15 @@ public final class Panels {
         /** Uses left (a tool's, a flask's), an amount, or -1; and what it holds (a bucket's water), or null. */
         public int uses = -1, amount = -1;
         public String contents;
+        /** Its attribute bonuses ("ui/tt/dattr": "Common combat defence" +5), its own, in order. */
+        public Map<String, Integer> bonuses = Collections.emptyMap();
+        /** Clothing's slots ("ui/tt/slots"): how many (-1 none), what's in them, the gilding difficulty (0-1) and kinds. */
+        public int slots = -1;
+        public List<Slotted> slotted = Collections.emptyList();
+        public double gildMin = -1, gildMax = -1;
+        public List<String> gildKinds = Collections.emptyList();
+        /** An item that can go into a slot ("ui/tt/slot"): its difficulty, else -1 (its bonuses are in bonuses). */
+        public double slotMin = -1, slotMax = -1;
 
         Item(int id) {
             this.id = id;
@@ -67,11 +76,50 @@ public final class Panels {
             c.uses = uses;
             c.amount = amount;
             c.contents = contents;
+            c.bonuses = bonuses;
+            c.slots = slots;
+            c.slotted = slotted;
+            c.gildMin = gildMin;
+            c.gildMax = gildMax;
+            c.gildKinds = gildKinds;
+            c.slotMin = slotMin;
+            c.slotMax = slotMax;
             return c;
         }
     }
 
     /** An inventory: a grid of squares with items in some. */
+    /** Something in a slot of a piece of clothing: what it is and the bonuses it gives. */
+    public static final class Slotted {
+        public final int resId;
+        public final Map<String, Integer> bonuses;
+
+        Slotted(int resId, Map<String, Integer> bonuses) {
+            this.resId = resId;
+            this.bonuses = bonuses;
+        }
+    }
+
+    /** "ui/tt/dattr" arguments (from 1): attribute name, value, name, value... */
+    private static void bonuses(Object[] a, int from, Map<String, Integer> into) {
+        for (int i = from; i + 1 < a.length; i += 2)
+            if (a[i] instanceof String && a[i + 1] instanceof Number)
+                into.merge((String) a[i], ((Number) a[i + 1]).intValue(), Integer::sum);
+    }
+
+    /** The bonuses in a list of tooltip parts (a slotted thing's, or "ui/tt/slot"'s own). */
+    private static Map<String, Integer> bonusesIn(Object[] tt, Names names) {
+        Map<String, Integer> m = new java.util.LinkedHashMap<String, Integer>();
+        for (Object o : tt)
+            if (o instanceof Object[]) {
+                Object[] a = (Object[]) o;
+                String rn = names != null && a.length > 0 && a[0] instanceof Number ? names.name(((Number) a[0]).intValue()) : null;
+                if ("ui/tt/dattr".equals(rn))
+                    bonuses(a, 1, m);
+            }
+        return m;
+    }
+
     public static final class Inv {
         public final int id;
         public Coord size = new Coord(0, 0);
@@ -174,6 +222,11 @@ public final class Panels {
         public String name;
         public List<String> info = Collections.emptyList();
         public double purity = -1;
+        /**
+         * The stall owner's controls that the desktop draws on this box's row, in order: a price box, "for", an
+         * amount box, and "Delete all items in this pile" (Inputs, Labels and Buttons).
+         */
+        public List<Object> parts = new ArrayList<Object>();
 
         Shop(int id, String kind) {
             this.id = id;
@@ -189,6 +242,19 @@ public final class Panels {
             c.name = name;
             c.info = info;
             c.purity = purity;
+            for (Object o : parts) {
+                if (o instanceof Input)
+                    c.parts.add(new Input(((Input) o).id, ((Input) o).text));
+                else if (o instanceof Label)
+                    c.parts.add(new Label(((Label) o).id, ((Label) o).text));
+                else if (o instanceof Button) {
+                    Button b = (Button) o, n = new Button(b.id, b.text);
+                    n.confirm = b.confirm;
+                    n.msg = b.msg;
+                    n.args = b.args;
+                    c.parts.add(n);
+                }
+            }
             return c;
         }
     }
@@ -330,6 +396,8 @@ public final class Panels {
     private final java.util.Set<Integer> villages = new java.util.HashSet<Integer>(), deathWins = new java.util.HashSet<Integer>();
     /** Mail ("ui/mailbox"): widget -> its count, shown as a spec. */
     private final Map<Integer, int[]> mail = new HashMap<Integer, int[]>();
+    /** The last stall box made in each window (its owner controls follow it), and the box each control is on. */
+    private final Map<Integer, Shop> lastStall = new HashMap<Integer, Shop>(), partOf = new HashMap<Integer, Shop>();
     /** Windows the game keeps but shows only when asked (the village window, as the desktop's Town button). */
     private final java.util.Set<Integer> shut = new java.util.HashSet<Integer>();
 
@@ -383,6 +451,36 @@ public final class Panels {
             Win in = windowOf(parent);
             if (in != null && !KNOWN.contains(type) && !in.unknown.contains(type) && in.unknown.size() < 10)
                 in.unknown.add(type);
+        }
+        if (type.equals("text") || type.equals("lbl") || type.equals("cpbtn")) {
+            /* a stall owner's controls after a stall box: they belong on that box's row, as the desktop draws them */
+            Win w = windowOf(parent);
+            Shop st = w == null ? null : lastStall.get(w.id);
+            if (st != null) {
+                Object part;
+                if (type.equals("text")) {
+                    Input in = new Input(id, cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "");
+                    inputs.put(id, in);
+                    part = in;
+                } else if (type.equals("lbl")) {
+                    Label l = new Label(id, plain(cargs.length > 0 && cargs[0] instanceof String ? (String) cargs[0] : ""));
+                    labels.put(id, l);
+                    part = l;
+                } else {
+                    Button b = new Button(id, cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "Delete pile");
+                    b.confirm = true;
+                    buttons.put(id, b);
+                    part = b;
+                }
+                st.parts.add(part);
+                partOf.put(id, st);
+                version++;
+                return true;
+            }
+        } else if (!type.equals("ui/pshopbox")) {
+            Win w = windowOf(parent);
+            if (w != null)
+                lastStall.remove(w.id);
         }
         switch (type) {
             case "npc": {
@@ -463,6 +561,8 @@ public final class Panels {
                     sh.price = cargs.length > 1 ? num(cargs[1]) : 0;
                     describeShop(sh, cargs.length > 2 && cargs[2] instanceof Object[] ? (Object[]) cargs[2] : null);
                 }
+                if (type.equals("ui/pshopbox"))
+                    lastStall.put(w.id, sh);
                 shops.put(id, sh);
                 w.shops.add(sh);
                 parents.put(id, w.id);
@@ -805,6 +905,13 @@ public final class Panels {
             return true;
         }
         Button bt = buttons.get(id);
+        if (bt != null && name.equals("tip") && partOf.containsKey(id)) {
+            /* "Delete all items in this pile.": said shortly on the button */
+            String tip = args.length > 0 ? String.valueOf(args[0]) : "";
+            bt.text = tip.toLowerCase(java.util.Locale.ROOT).startsWith("delete") ? "Delete pile" : tip;
+            version++;
+            return true;
+        }
         if (bt != null && name.equals("ch") && args.length > 0) {
             bt.text = String.valueOf(args[0]);
             version++;
@@ -833,6 +940,18 @@ public final class Panels {
     /** A widget went away; returns true if it was one of these. */
     boolean destroyed(int id) {
         tree.remove(id);
+        Shop owner = partOf.remove(id);
+        if (owner != null) {
+            Object o = inputs.remove(id);
+            if (o == null)
+                o = labels.remove(id);
+            if (o == null)
+                o = buttons.remove(id);
+            owner.parts.remove(o);
+            version++;
+            return true;
+        }
+        lastStall.remove(id);
         villages.remove(id);
         shut.remove(id);
         deathWins.remove(id);
@@ -943,12 +1062,60 @@ public final class Panels {
         it.uses = -1;
         it.amount = -1;
         it.contents = null;
+        Map<String, Integer> bon = new java.util.LinkedHashMap<String, Integer>();
+        it.bonuses = bon;
+        it.slots = -1;
+        it.slotted = Collections.emptyList();
+        it.gildMin = it.gildMax = it.slotMin = it.slotMax = -1;
+        it.gildKinds = Collections.emptyList();
         for (Object o : tt) {
             if (o instanceof Object[]) {
                 Object[] a = (Object[]) o;
                 String rn = names != null && a.length > 0 && a[0] instanceof Number ? names.name(((Number) a[0]).intValue()) : null;
                 if (rn != null && rn.equals("ui/tt/uses")) {
                     it.uses = a.length > 1 ? num(a[1]) : -1;
+                    continue;
+                }
+                if (rn != null && rn.equals("ui/tt/dattr")) {
+                    bonuses(a, 1, bon);
+                    continue;
+                }
+                if (rn != null && rn.equals("ui/tt/slots")) {
+                    /* slots: how many, gilding difficulty (hundredths), the kinds that suit it, a number, then each
+                     * slot's (index, resource, its description) */
+                    try {
+                        int i = 1;
+                        it.slots = num(a[i++]);
+                        it.gildMin = num(a[i++]) / 100.0;
+                        it.gildMax = num(a[i++]) / 100.0;
+                        List<String> kinds = new ArrayList<String>();
+                        while (i < a.length && a[i] instanceof String)
+                            kinds.add((String) a[i++]);
+                        it.gildKinds = kinds;
+                        i++;
+                        List<Slotted> sl = new ArrayList<Slotted>();
+                        while (i + 2 < a.length) {
+                            i++;
+                            int res = num(a[i++]);
+                            Object[] sub = a[i] instanceof Object[] ? (Object[]) a[i] : new Object[0];
+                            i++;
+                            sl.add(new Slotted(res, bonusesIn(sub, names)));
+                        }
+                        it.slotted = sl;
+                    } catch (RuntimeException e) {
+                        /* a shape we don't know: shown as no slots */
+                    }
+                    continue;
+                }
+                if (rn != null && rn.equals("ui/tt/slot")) {
+                    /* can go into a slot: difficulty (hundredths), kinds, then its bonuses' description */
+                    int i = 1;
+                    it.slotMin = a.length > i ? num(a[i++]) / 100.0 : -1;
+                    it.slotMax = a.length > i ? num(a[i++]) / 100.0 : -1;
+                    while (i < a.length && a[i] instanceof String)
+                        i++;
+                    if (i < a.length && a[i] instanceof Object[])
+                        bon.putAll(bonusesIn((Object[]) a[i], names));
                     continue;
                 }
                 if (rn != null && rn.equals("ui/tt/amount")) {
@@ -971,7 +1138,7 @@ public final class Panels {
                     continue;
                 }
                 if (rn != null && (rn.equals("ui/tt/curio") || rn.startsWith("ui/tt/alch") || rn.equals("ui/tt/gobble") || rn.equals("ui/tt/gobble2")
-                                   || rn.equals("ui/tt/food") || rn.equals("ui/tt/slots") || rn.equals("ui/tt/slot")))
+                                   || rn.equals("ui/tt/food")))
                     continue; /* numbers and codes ("natp", "thread"): not words to show as lines */
                 if (rn != null) {
                     /* what made this part of the description: "ui/tt/cn" is a name of its own (a named item), "ui/tt/defn"

@@ -1097,12 +1097,14 @@ public final class Client implements Session.Listener {
         return panels.village() >= 0;
     }
 
-    public synchronized void showVillage() {
+    /** Shows the village window; returns its id (its tab), or -1. */
+    public synchronized int showVillage() {
         int v = panels.village();
         if (v >= 0) {
             panels.shut(v, false);
             events.panels();
         }
+        return v;
     }
 
     /** Whether you're in a party (with someone else), and leaving it. */
