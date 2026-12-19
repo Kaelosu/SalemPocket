@@ -122,6 +122,8 @@ public final class Panels {
         public final List<Shop> shops = new ArrayList<Shop>();
         public final List<Meter> meters = new ArrayList<Meter>();
         public final List<Input> inputs = new ArrayList<Input>();
+        /** Things shown with a count ("spbox": what a quest wants or gives): resource id, count. */
+        public final List<int[]> specs = new ArrayList<int[]>();
         /** For a window the app made (no window of the game's): the widget its things are in, to close; else -1. */
         public int holder = -1;
         /** Text it shows (an NPC's words, a record's lines), oldest first; and an NPC's answers to choose from. */
@@ -143,6 +145,8 @@ public final class Panels {
     public static final class Button {
         public final int id;
         public String text;
+        /** A button the game wants confirmed first ("cpbtn": Purge, Abandon market stand). */
+        public boolean confirm;
 
         Button(int id, String text) {
             this.id = id;
@@ -228,6 +232,13 @@ public final class Panels {
         }
     }
 
+    /** The game's rich text ($col[..]{..}, $b{..}, $img[..]) as plain words. */
+    static String plain(String s) {
+        if (s == null || s.indexOf('$') < 0)
+            return s;
+        return s.replaceAll("\\$img\\[[^\\]]*\\]", "").replaceAll("\\$[a-z]+(\\[[^\\]]*\\])?\\{", "").replace("}", "");
+    }
+
     /** Resource names for the ids the server uses (an item's description names its parts by resource). */
     public interface Names {
         String name(int resId);
@@ -295,7 +306,7 @@ public final class Panels {
     private final Map<Integer, Integer> logs = new HashMap<Integer, Integer>();
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
-        "inv", "isbox", "item", "btn", "lbl", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
+        "inv", "isbox", "item", "btn", "cpbtn", "lbl", "ui/rtext", "spbox", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
         "sm", "make", "epry"));
 
     private void describeShop(Shop sh, Object[] tt) {
@@ -421,22 +432,40 @@ public final class Panels {
                 version++;
                 return true;
             }
+            case "spbox": {
+                Win w = windowOf(parent);
+                if (w == null)
+                    return false;
+                w.specs.add(new int[] {cargs.length > 0 ? num(cargs[0]) : -1, cargs.length > 2 ? num(cargs[2]) : -1});
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
+            case "cpbtn":
             case "btn": {
                 Win w = windowOf(parent);
                 if (w == null)
                     return false;
                 Button b = new Button(id, cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : "OK");
+                b.confirm = type.equals("cpbtn");
                 buttons.put(id, b);
                 w.buttons.add(b);
                 parents.put(id, w.id);
                 version++;
                 return true;
             }
+            case "ui/rtext":
             case "lbl": {
                 Win w = windowOf(parent);
                 if (w == null)
                     return false;
-                Label l = new Label(id, cargs.length > 0 && cargs[0] instanceof String ? (String) cargs[0] : "");
+                String lt = "";
+                for (Object o : cargs)
+                    if (o instanceof String) {
+                        lt = (String) o;
+                        break;
+                    }
+                Label l = new Label(id, plain(lt));
                 labels.put(id, l);
                 w.labels.add(l);
                 parents.put(id, w.id);
@@ -640,8 +669,8 @@ public final class Panels {
             return true;
         }
         Label lb = labels.get(id);
-        if (lb != null && name.equals("set") && args.length > 0) {
-            lb.text = String.valueOf(args[0]);
+        if (lb != null && args.length > 0 && args[0] instanceof String) {
+            lb.text = plain((String) args[0]);
             version++;
             return true;
         }
@@ -906,13 +935,18 @@ public final class Panels {
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
             if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty()
-                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty())
+                && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty() && w.specs.isEmpty())
                 continue;
             Win c = new Win(w.id);
             c.caption = w.caption;
             c.loose = w.loose;
-            for (Button b : w.buttons)
-                c.buttons.add(new Button(b.id, b.text));
+            for (Button b : w.buttons) {
+                Button nb = new Button(b.id, b.text);
+                nb.confirm = b.confirm;
+                c.buttons.add(nb);
+            }
+            for (int[] sp : w.specs)
+                c.specs.add(sp.clone());
             for (Label l : w.labels)
                 c.labels.add(new Label(l.id, l.text));
             for (Shop x : w.shops)

@@ -397,6 +397,7 @@ public final class Client implements Session.Listener {
      * a mine's entrance) at a place: some things only answer when the right part is clicked.
      */
     public synchronized void interact(World.Gob g, int part, Coord at) {
+        watchUntil = System.currentTimeMillis() + 15000; /* what the game answers (a window) goes in the log */
         if (mapview < 0)
             return;
         trace("use " + g.id + " " + world.resName(g.resId) + " part " + part);
@@ -655,8 +656,11 @@ public final class Client implements Session.Listener {
     public synchronized void newWidget(int id, String type, int parent, Object[] pargs, Object[] cargs) {
         String t = base(type);
         widgets.put(id, new Object[] {t, parent});
-        if (watching())
-            trace("< new " + id + " " + type + " in " + parent + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs));
+        /* every widget but the many items and menus: what the game puts up (an NPC's window) shows in the log */
+        if (!t.equals("item") && !t.equals("sm"))
+            trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") || t.equals("wnd") || t.equals("btn") || t.equals("lbl") || t.equals("inv")
+                    || t.equals("npc") || t.contains("/") || !Panels.KNOWN.contains(t)
+                    ? " " + clip(java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)) : ""));
         Object[] pw = widgets.get(parent);
         try {
             if (panels.created(id, t, parent, pw == null ? null : (String) pw[0], parent == gameui && gameui >= 0, pargs, cargs)) {
@@ -672,11 +676,6 @@ public final class Client implements Session.Listener {
             trace("widget " + id + " " + type + " " + java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)
                   + " couldn't be read", e);
         }
-        /* every widget but the many items and menus: what the game puts up (an NPC's window) shows in the log */
-        if (!t.equals("item") && !t.equals("sm"))
-            trace("widget " + id + " " + type + " (in " + parent + ")" + (t.equals("mapview") || t.equals("gameui") || t.equals("wnd") || t.equals("btn") || t.equals("lbl") || t.equals("inv")
-                    || t.equals("npc") || t.contains("/") || !Panels.KNOWN.contains(t)
-                    ? " " + clip(java.util.Arrays.deepToString(pargs) + " " + java.util.Arrays.deepToString(cargs)) : ""));
         if (chatWidget(id, t, cargs))
             return;
         if (formWidget(id, t, cargs))
@@ -1228,6 +1227,7 @@ public final class Client implements Session.Listener {
     }
 
     private int charWidget = -1;
+    private int ttLogged;
     private final Sheet sheet = new Sheet();
     private List<Skill> cskAcc, nskAcc;
 
@@ -1430,7 +1430,21 @@ public final class Client implements Session.Listener {
     @Override
     public synchronized void widgetMessage(int id, String name, Object[] args) {
         if (watching() && !name.equals("tt"))
-            trace("< " + id + " " + name + " " + java.util.Arrays.deepToString(args));
+            trace("< " + id + " " + name + " " + clip(java.util.Arrays.deepToString(args)));
+        if (name.equals("tt") && ttLogged < 25) {
+            /* what items' descriptions are made of (their parts by resource), to name them right */
+            ttLogged++;
+            StringBuilder b = new StringBuilder("tt " + id + ":");
+            for (Object o : args)
+                if (o instanceof Object[] && ((Object[]) o).length > 0 && ((Object[]) o)[0] instanceof Number) {
+                    Object[] a = (Object[]) o;
+                    b.append(" [").append(world.resName(((Number) a[0]).intValue()));
+                    for (int i = 1; i < a.length && i < 4; i++)
+                        b.append(' ').append(a[i] instanceof Object[] ? "[..]" : String.valueOf(a[i]));
+                    b.append(']');
+                }
+            trace(clip(b.toString()));
+        }
         if (hints.containsKey(id) && name.equals("rm")) {
             hints.remove(id);
             events.status();

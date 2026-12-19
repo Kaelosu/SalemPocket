@@ -153,7 +153,8 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
 
     /** A window that only asks something (text and buttons): shown as a dialog, not a tab. */
     static boolean question(Panels.Win w) {
-        return w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.npc && (!w.buttons.isEmpty() || !w.inputs.isEmpty());
+        return w.invs.isEmpty() && w.bins.isEmpty() && w.shops.isEmpty() && !w.npc && w.unknown.isEmpty() && w.buttons.size() <= 4
+               && (!w.buttons.isEmpty() || !w.inputs.isEmpty());
     }
 
     private static String count(Panels.Inv i) {
@@ -263,8 +264,24 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
                 if (l.text != null && !l.text.isEmpty())
                     body.addView(Ui.label(ctx, l.text, 13, Ui.TEXT, false));
             LinearLayout row = row();
-            for (final Panels.Button b : w.buttons)
-                row.addView(small(b.text, v -> client.press(b)));
+            if (!w.specs.isEmpty())
+                body.addView(specRow(ctx, client, w.specs));
+            if (w.buttons.size() <= 3) {
+                for (final Panels.Button b : w.buttons)
+                    row.addView(small(b.text, v -> pressConfirmed(ctx, client, b)));
+            } else {
+                /* many (a stall's Purge per row): one under the other, beside the line of text before each if there is one */
+                for (int i = 0; i < w.buttons.size(); i++) {
+                    final Panels.Button b = w.buttons.get(i);
+                    Button bb = Ui.button(ctx, b.text, false);
+                    bb.setTextSize(13);
+                    bb.setAllCaps(false);
+                    bb.setOnClickListener(v -> pressConfirmed(ctx, client, b));
+                    LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(ctx, 40));
+                    lp.setMargins(0, Ui.dp(ctx, 3), 0, 0);
+                    body.addView(bb, lp);
+                }
+            }
             if (!w.invs.isEmpty())
                 row.addView(sortButton());
             if (!w.invs.isEmpty())
@@ -315,6 +332,39 @@ final class ThingsPanel extends LinearLayout implements ItemGrid.Listener {
             }
             body.addView(r);
         }
+    }
+
+    /** Presses a button, asking first if the game wants it confirmed (Purge, Abandon). */
+    static void pressConfirmed(Context ctx, Client c, Panels.Button b) {
+        if (!b.confirm) {
+            c.press(b);
+            return;
+        }
+        new android.app.AlertDialog.Builder(ctx).setTitle(b.text).setMessage("Are you sure?").setPositiveButton(b.text, (d, w) -> c.press(b))
+            .setNegativeButton("No", null).show();
+    }
+
+    /** A row of things with counts (what a quest wants or gives). */
+    static LinearLayout specRow(Context ctx, Client c, List<int[]> specs) {
+        LinearLayout r = new LinearLayout(ctx);
+        r.setOrientation(HORIZONTAL);
+        r.setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4));
+        for (int[] sp : specs) {
+            android.widget.FrameLayout cell = new android.widget.FrameLayout(ctx);
+            cell.addView(new Pic(ctx, sp[0] >= 0 ? Icons.of(c, sp[0]) : null));
+            if (sp[1] >= 0) {
+                TextView n = Ui.label(ctx, String.valueOf(sp[1]), 11, Ui.TEXT, true);
+                n.setShadowLayer(3, 0, 0, 0xff000000);
+                cell.addView(n, new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                                           android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT));
+            }
+            final int rid = sp[0];
+            cell.setOnClickListener(v -> android.widget.Toast.makeText(ctx, Icons.name(c.world.resName(rid)), android.widget.Toast.LENGTH_SHORT).show());
+            LayoutParams lp = new LayoutParams(Ui.dp(ctx, 44), Ui.dp(ctx, 44));
+            lp.setMargins(0, 0, Ui.dp(ctx, 6), 0);
+            r.addView(cell, lp);
+        }
+        return r;
     }
 
     /** Chooses how the items are laid out on screen (the game's squares stay as they are). */

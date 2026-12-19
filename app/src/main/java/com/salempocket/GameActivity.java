@@ -990,6 +990,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 4));
         if (text.length() > 0)
             box.addView(Ui.label(this, text.toString(), 15, Ui.TEXT, false));
+        if (!q.specs.isEmpty())
+            box.addView(ThingsPanel.specRow(this, c, q.specs));
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(ThingsPanel.caption(w)).setView(box).setCancelable(true);
         asking = b.create();
         /* boxes to type in (a name for your colonist): each with its own OK, as Enter on the desktop */
@@ -1016,9 +1018,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         for (final Panels.Button btn : w.buttons) {
             android.widget.Button bb = Ui.button(this, btn.text, true);
             bb.setOnClickListener(x -> {
-                c.press(btn);
                 if (asking != null)
                     asking.dismiss();
+                ThingsPanel.pressConfirmed(this, c, btn);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
             lp.setMargins(0, Ui.dp(this, 8), 0, 0);
