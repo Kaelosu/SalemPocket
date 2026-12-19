@@ -587,7 +587,15 @@ public class CoreTest {
               newwdg(65, "cnt", 61, new Object[] {new Coord(0, 40)}),
               newwdg(66, "inv", 65, new Object[] {new Coord(0, 0)}, new Coord(2, 1)));
         /* seq 58-66 */
-        check(waitFor(() -> c.panels().windows.size() == 2, 2000), "two windows: the question and the stack's contents");
+        check(waitFor(() -> {
+            Panels.View vw = c.panels();
+            if (vw.windows.size() != 2)
+                return false;
+            for (Panels.Win w : vw.windows)
+                if (w.id == 61 && w.invs.size() == 1)
+                    return true;
+            return false;
+        }, 2000), "two windows: the question and the stack's contents");
         Panels.View v10 = c.panels();
         Panels.Item pure = v10.inventory.at(new Coord(3, 3));
         check(pure != null && Math.abs(pure.purity - 0.7525) < 1e-9 && pure.alchemy[3] == 0.0575, "its purity: 75.25%");
