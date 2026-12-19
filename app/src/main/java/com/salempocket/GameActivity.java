@@ -102,14 +102,43 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
         showView();
 
+        /*
+         * The screen's own things, laid out so none sits over another: a column over the map that lets taps through
+         * where it has nothing. Top: the status line, what you hold, the game's hint. Then, side by side, the left
+         * column (buffs, humours, messages) and the right one (map, buttons). Then the tray of what's going on now
+         * (an action to aim, progress, building, fighting, feasting), stacked; favourites; and at the bottom the
+         * stick and speeds on the left, the action, bag and use buttons on the right.
+         */
+        LinearLayout hud = new LinearLayout(this);
+        hud.setOrientation(LinearLayout.VERTICAL);
+        hud.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 12));
+        root.addView(hud, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout topStack = new LinearLayout(this);
+        topStack.setOrientation(LinearLayout.VERTICAL);
+        hud.addView(topStack, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout middle = new LinearLayout(this);
+        middle.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams mdp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        mdp.setMargins(0, Ui.dp(this, 8), 0, Ui.dp(this, 6));
+        hud.addView(middle, mdp);
+        LinearLayout tray = new LinearLayout(this);
+        tray.setOrientation(LinearLayout.VERTICAL);
+        hud.addView(tray, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.BOTTOM);
+        LinearLayout leftCtl = new LinearLayout(this);
+        leftCtl.setOrientation(LinearLayout.VERTICAL);
+        rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.HORIZONTAL);
+        rightCol.setGravity(Gravity.TOP);
+
         /* the top: what you tapped, or where you're going */
         status = Ui.label(this, "Move with the stick, use things with the round button. Tap the ground to walk there; drag to turn, pinch to zoom.", 13, Ui.TEXT, false);
         status.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 225), Ui.LINE, 10));
         status.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                   Gravity.TOP);
-        sp.setMargins(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), 0);
-        root.addView(status, sp);
+        status.setMaxLines(2);
+        topStack.addView(status, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         /* the game's messages, above the buttons */
         messages = Ui.label(this, "", 12, Ui.TEXT2, false);
@@ -120,12 +149,21 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         /* top left, one under the other: buffs, humours, the game's messages */
         leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams lcp = new FrameLayout.LayoutParams(Ui.dp(this, 250), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
-        lcp.setMargins(Ui.dp(this, 10), Ui.dp(this, 128), 0, 0);
-        root.addView(leftCol, lcp);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Ui.dp(this, 250), LinearLayout.LayoutParams.WRAP_CONTENT);
+        middle.addView(leftCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        middle.addView(rightCol, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         mp.setMargins(0, Ui.dp(this, 4), 0, 0);
         leftCol.addView(messages, mp);
+        partyRow = Ui.label(this, "", 13, Ui.TEXT, false);
+        partyRow.setBackground(Ui.box(this, Ui.alpha(Ui.PANEL, 200), Ui.LINE, 10));
+        partyRow.setPadding(Ui.dp(this, 8), Ui.dp(this, 5), Ui.dp(this, 8), Ui.dp(this, 5));
+        partyRow.setSingleLine(true);
+        partyRow.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        partyRow.setVisibility(View.GONE);
+        partyRow.setOnClickListener(v -> openKin());
+        LinearLayout.LayoutParams prw = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        prw.setMargins(0, Ui.dp(this, 6), 0, 0);
+        leftCol.addView(partyRow, prw);
 
         /* what's on your cursor, under the status line */
         handBar = new LinearLayout(this);
@@ -149,10 +187,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 c.dropHeld();
         }));
         handBar.setVisibility(View.GONE);
-        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                   Gravity.TOP);
-        hp.setMargins(Ui.dp(this, 10), Ui.dp(this, 72), Ui.dp(this, 10), 0);
-        root.addView(handBar, hp);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hp.setMargins(0, Ui.dp(this, 6), 0, 0);
+        topStack.addView(handBar, hp);
 
         /* your things, over the lower part of the map */
         things = new ThingsPanel(this, this);
@@ -180,6 +217,26 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         cpp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 8));
         charPanel.setElevation(Ui.dp(this, 9));
         root.addView(charPanel, cpp);
+
+        /* people: party and kin */
+        kinPanel = new KinPanel(this, new KinPanel.Listener() {
+            @Override
+            public void closeKin() {
+                GameActivity.this.closeKin();
+            }
+
+            @Override
+            public void openChatSoon() {
+                GameActivity.this.closeKin();
+                tick.postDelayed(GameActivity.this::openChat, 700);
+            }
+        });
+        kinPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams kpp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                    (int) (getResources().getDisplayMetrics().heightPixels * 0.55), Gravity.TOP);
+        kpp.setMargins(Ui.dp(this, 6), Ui.dp(this, 70), Ui.dp(this, 6), 0);
+        kinPanel.setElevation(Ui.dp(this, 9));
+        root.addView(kinPanel, kpp);
 
         actionsPanel = new ActionsPanel(this, this);
         actionsPanel.setVisibility(View.GONE);
@@ -276,9 +333,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         /* feasting: the gluttony levels, gobble points and the food types' worth, while it lasts */
         feastCard = new FeastView(this);
         feastCard.setVisibility(View.GONE);
-        FrameLayout.LayoutParams fcp = new FrameLayout.LayoutParams(Ui.dp(this, 230), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
-        fcp.setMargins(0, Ui.dp(this, 300), Ui.dp(this, 10), 0);
-        root.addView(feastCard, fcp);
+        LinearLayout.LayoutParams fcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fcp.setMargins(0, 0, 0, Ui.dp(this, 6));
+        tray.addView(feastCard, fcp);
 
         /* the game's hint (the tutorial's "Speak to the man or woman..."): tap to put it away */
         hintBanner = Ui.label(this, "", 12, 0xff3b2614, true);
@@ -291,10 +348,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             hiddenHint = hintBanner.getText().toString();
             hintBanner.setVisibility(View.GONE);
         });
-        FrameLayout.LayoutParams hbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        hbp.setMargins(Ui.dp(this, 12), Ui.dp(this, 84), Ui.dp(this, 12), 0);
-        root.addView(hintBanner, hbp);
+        LinearLayout.LayoutParams hbp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hbp.gravity = Gravity.CENTER_HORIZONTAL;
+        hbp.setMargins(0, Ui.dp(this, 6), 0, 0);
+        topStack.addView(hintBanner, hbp);
 
         /* an action waiting for its target */
         armed = Ui.label(this, "", 14, Ui.ON_ACCENT, true);
@@ -307,10 +364,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             if (c != null)
                 c.cancelCursor();
         });
-        FrameLayout.LayoutParams arp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        arp.setMargins(0, 0, 0, Ui.dp(this, 300));
-        root.addView(armed, arp);
+        tray.addView(armed, trayParams(Gravity.CENTER_HORIZONTAL));
 
         /* what you're doing takes a while (digging, picking, travelling): how far along, as the desktop's hourglass shows */
         progBox = new LinearLayout(this);
@@ -325,10 +379,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         progText.setPadding(Ui.dp(this, 10), 0, 0, 0);
         progBox.addView(progText);
         progBox.setVisibility(View.GONE);
-        FrameLayout.LayoutParams pgp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        pgp.setMargins(0, 0, 0, Ui.dp(this, 250));
-        root.addView(progBox, pgp);
+        tray.addView(progBox, trayParams(Gravity.CENTER_HORIZONTAL));
 
         /* building: where the thing goes (tap the ground), its turn, and putting it down */
         placeCard = new LinearLayout(this);
@@ -377,9 +428,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
         placeCard.addView(pr);
         placeCard.setVisibility(View.GONE);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        plp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 230));
-        root.addView(placeCard, plp);
+        tray.addView(placeCard, trayParams(-1));
 
         /* fighting: the attacks and moves, one tap each */
         combatBar = new LinearLayout(this);
@@ -407,10 +456,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         cs.addView(combatButtons);
         combatBar.addView(cs);
         combatBar.setVisibility(View.GONE);
-        FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.BOTTOM);
-        cbp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 280));
-        root.addView(combatBar, cbp);
+        tray.addView(combatBar, trayParams(-1));
         /* the bar hidden: a small button brings it back */
         combatChip = Ui.button(this, "\u2694", true);
         combatChip.setOnClickListener(v -> {
@@ -418,9 +464,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             status();
         });
         combatChip.setVisibility(View.GONE);
-        FrameLayout.LayoutParams ccp2 = new FrameLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46), Gravity.BOTTOM | Gravity.RIGHT);
-        ccp2.setMargins(0, 0, Ui.dp(this, 10), Ui.dp(this, 300));
-        root.addView(combatChip, ccp2);
+        LinearLayout.LayoutParams ccp2 = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
+        ccp2.gravity = Gravity.RIGHT;
+        ccp2.setMargins(0, 0, 0, Ui.dp(this, 6));
+        tray.addView(combatChip, ccp2);
 
         /* favourite actions, always on screen, above the speeds */
         android.widget.HorizontalScrollView fs = new android.widget.HorizontalScrollView(this);
@@ -428,17 +475,20 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         favBar = new LinearLayout(this);
         favBar.setOrientation(LinearLayout.HORIZONTAL);
         fs.addView(favBar);
-        FrameLayout.LayoutParams fbp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 50), Gravity.BOTTOM | Gravity.LEFT);
-        fbp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 100), Ui.dp(this, 224));
-        root.addView(fs, fbp);
+        LinearLayout.LayoutParams fbp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        fbp.setMargins(0, 0, 0, Ui.dp(this, 6));
+        hud.addView(fs, fbp);
+        hud.addView(bottomRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        bottomRow.addView(leftCtl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        bottomRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         controls.add(fs);
 
         /* how fast you go, above the stick */
         speedBar = new LinearLayout(this);
         speedBar.setOrientation(LinearLayout.HORIZONTAL);
-        FrameLayout.LayoutParams spp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 36), Gravity.BOTTOM | Gravity.LEFT);
-        spp.setMargins(Ui.dp(this, 10), 0, 0, Ui.dp(this, 182));
-        root.addView(speedBar, spp);
+        LinearLayout.LayoutParams spp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 36));
+        spp.setMargins(0, 0, 0, Ui.dp(this, 8));
+        leftCtl.addView(speedBar, spp);
         controls.add(speedBar);
 
         /* the small buttons, top right under the status line: zoom, back to the usual view, more */
@@ -460,16 +510,27 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             else
                 openChar();
         });
-        for (Button bt : new Button[] {more, chatButton, charButton}) {
+        Button kinButton = round("\uD83D\uDC65");
+        kinButton.setOnClickListener(v -> {
+            if (kinPanel.getVisibility() == View.VISIBLE)
+                closeKin();
+            else
+                openKin();
+        });
+        for (Button bt : new Button[] {more, chatButton, charButton, kinButton}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
             lp.setMargins(0, 0, 0, Ui.dp(this, 8));
             side.addView(bt, lp);
         }
-        FrameLayout.LayoutParams sdp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                                                                    Gravity.TOP | Gravity.RIGHT);
-        sdp.setMargins(0, Ui.dp(this, 128), Ui.dp(this, 10), 0);
-        root.addView(side, sdp);
+        /* the minimap, left of those buttons (tap: bigger or smaller) */
+        mini = new MiniMap(this);
+        mini.onResize = this::sizeMini;
+        mini.setVisibility(getSharedPreferences("view", MODE_PRIVATE).getBoolean("minimap", true) ? View.VISIBLE : View.GONE);
+        rightCol.addView(mini);
+        sizeMini();
+        rightCol.addView(side, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         controls.add(side);
+        controls.add(mini);
 
         /* the stick, bottom left */
         stick = new Joystick(this);
@@ -496,9 +557,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
                 walked = false;
             }
         };
-        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150), Gravity.BOTTOM | Gravity.LEFT);
-        jp.setMargins(Ui.dp(this, 14), 0, 0, Ui.dp(this, 26));
-        root.addView(stick, jp);
+        leftCtl.addView(stick, new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)));
         controls.add(stick);
 
         /* bottom right: the big "use" button, the bag above it, and what "use" would use */
@@ -516,12 +575,15 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         Button actBtn = round("\u2692");
         actBtn.setTextSize(22);
         actBtn.setOnClickListener(v -> openActions());
+        LinearLayout pair = new LinearLayout(this);
+        pair.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams abp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56));
-        abp.setMargins(0, 0, 0, Ui.dp(this, 10));
-        right.addView(actBtn, abp);
-        LinearLayout.LayoutParams bgp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56));
-        bgp.setMargins(0, 0, 0, Ui.dp(this, 12));
-        right.addView(bag, bgp);
+        abp.setMargins(0, 0, Ui.dp(this, 10), 0);
+        pair.addView(actBtn, abp);
+        pair.addView(bag, new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)));
+        LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        prp.setMargins(0, 0, 0, Ui.dp(this, 8));
+        right.addView(pair, prp);
         useLabel = Ui.label(this, "", 12, Ui.TEXT, true);
         useLabel.setBackground(Ui.box(this, Ui.alpha(Ui.BG, 200), 0, 8));
         useLabel.setPadding(Ui.dp(this, 8), Ui.dp(this, 3), Ui.dp(this, 8), Ui.dp(this, 3));
@@ -552,9 +614,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return true;
         });
         right.addView(use, new LinearLayout.LayoutParams(Ui.dp(this, 84), Ui.dp(this, 84)));
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(Ui.dp(this, 160), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT);
-        rp.setMargins(0, 0, Ui.dp(this, 6), Ui.dp(this, 30));
-        root.addView(right, rp);
+        bottomRow.addView(right, new LinearLayout.LayoutParams(Ui.dp(this, 160), LinearLayout.LayoutParams.WRAP_CONTENT));
         controls.add(right);
         setContentView(root);
     }
@@ -569,6 +629,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         }
         map.client = c;
+        mini.client = c;
+        mini.invalidate();
+        App.get().sounds().pauseMusic(false);
         if (world3d != null) {
             world3d.setClient(c);
             world3d.onResume();
@@ -591,6 +654,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         tick.removeCallbacks(poll);
         tick.removeCallbacks(targeter);
         stickOn = false;
+        App.get().sounds().pauseMusic(true);
         if (world3d != null)
             world3d.onPause();
     }
@@ -768,7 +832,17 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         return b;
     }
 
+    /** Only one big panel at a time, so none covers another: the top ones (chat, people) and the bottom ones. */
+    private void closeTopPanels() {
+        if (chat.getVisibility() == View.VISIBLE)
+            closeChat();
+        if (kinPanel.getVisibility() == View.VISIBLE)
+            closeKin();
+    }
+
     private void openPanel() {
+        closeTopPanels();
+        charPanel.setVisibility(View.GONE);
         actionsPanel.setVisibility(View.GONE);
         things.setVisibility(View.VISIBLE);
         messages.setVisibility(View.GONE);
@@ -782,7 +856,7 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         things.setVisibility(View.GONE);
         things.deselect();
         for (View v : controls)
-            v.setVisibility(View.VISIBLE);
+            v.setVisibility(v == mini && !miniOn() ? View.GONE : View.VISIBLE);
         if (!lines.isEmpty())
             messages.setVisibility(View.VISIBLE);
     }
@@ -806,7 +880,10 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         final boolean soundOn = App.get().sounds().on;
         String soundItem = soundOn ? "Sound: on (tap to turn off)" : "Sound: off (tap to turn on)";
         String stickItem = clickWalk ? "Stick: clicks ahead of you (tap to walk straight)" : "Stick: walks straight (tap to click ahead instead)";
-        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, "Log out"}, (d, w) -> {
+        final boolean musicOn = App.get().sounds().musicOn;
+        String musicItem = musicOn ? "Music: on (tap to turn off)" : "Music: off (tap to turn on)";
+        String miniItem = mini.getVisibility() == View.VISIBLE ? "Minimap: on (tap to hide)" : "Minimap: off (tap to show)";
+        new AlertDialog.Builder(this).setItems(new String[] {view, look, "Show log", fpsItem, stickItem, "Check for a new build", soundItem, musicItem, miniItem, "Log out"}, (d, w) -> {
             if (w == 0) {
                 flat = !flat;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("flat", flat).apply();
@@ -828,6 +905,16 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             } else if (w == 6) {
                 App.get().sounds().on = !soundOn;
                 getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("sound", !soundOn).apply();
+            } else if (w == 7) {
+                Sounds snd = App.get().sounds();
+                snd.musicOn = !musicOn;
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("music", !musicOn).apply();
+                if (!snd.musicOn)
+                    snd.stopMusic();
+            } else if (w == 8) {
+                boolean show = mini.getVisibility() != View.VISIBLE;
+                mini.setVisibility(show ? View.VISIBLE : View.GONE);
+                getSharedPreferences("view", MODE_PRIVATE).edit().putBoolean("minimap", show).apply();
             } else {
                 confirmLogout();
             }
@@ -847,6 +934,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     public void onBackPressed() {
         if (chat.getVisibility() == View.VISIBLE)
             closeChat();
+        else if (kinPanel.getVisibility() == View.VISIBLE)
+            closeKin();
         else if (charPanel.getVisibility() == View.VISIBLE)
             closeChar();
         else if (things.getVisibility() == View.VISIBLE)
@@ -1077,6 +1166,8 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
             return;
         if (things.getVisibility() == View.VISIBLE)
             closePanel();
+        closeTopPanels();
+        charPanel.setVisibility(View.GONE);
         actionsPanel.setVisibility(View.VISIBLE);
         for (View v : controls)
             v.setVisibility(View.GONE);
@@ -1087,14 +1178,64 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     public void closeActions() {
         actionsPanel.setVisibility(View.GONE);
         for (View v : controls)
-            v.setVisibility(View.VISIBLE);
+            v.setVisibility(v == mini && !miniOn() ? View.GONE : View.VISIBLE);
     }
 
     private CharPanel charPanel;
+    private KinPanel kinPanel;
+    private MiniMap mini;
+    private TextView partyRow;
+
+    private boolean miniOn() {
+        return getSharedPreferences("view", MODE_PRIVATE).getBoolean("minimap", true);
+    }
+
+    private void sizeMini() {
+        int sz = Ui.dp(this, mini.big ? 170 : 112);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.setMargins(0, 0, Ui.dp(this, 8), 0);
+        mini.setLayoutParams(lp);
+    }
+
+    private void openKin() {
+        closeChat();
+        if (things.getVisibility() == View.VISIBLE)
+            closePanel();
+        closeActions();
+        closeChar();
+        kinPanel.setVisibility(View.VISIBLE);
+        kinPanel.show(App.get().client, true);
+    }
+
+    private void closeKin() {
+        kinPanel.setVisibility(View.GONE);
+    }
+
+    /** Your party, under the messages: its members in their colours (tap for People). */
+    private void partyRow(Client c) {
+        java.util.List<salempocket.core.World.Member> ms = c.world.party();
+        if (ms.size() < 2) {
+            partyRow.setVisibility(View.GONE);
+            return;
+        }
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder("Party  ");
+        for (salempocket.core.World.Member m : ms) {
+            if (m.id == c.player())
+                continue;
+            String n = c.memberName(m.id);
+            int st = sb.length();
+            sb.append("\u25cf ");
+            sb.setSpan(new android.text.style.ForegroundColorSpan(m.color | 0xff000000), st, st + 1, 0);
+            sb.append(n != null ? n : "?").append("   ");
+        }
+        partyRow.setText(sb);
+        partyRow.setVisibility(View.VISIBLE);
+    }
 
     private void openChar() {
         closePanel();
         closeActions();
+        closeTopPanels();
         charPanel.setVisibility(View.VISIBLE);
         charPanel.show(App.get().client);
     }
@@ -1107,7 +1248,17 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
     private TextView placeText;
     private Button snapButton;
 
-    private LinearLayout leftCol;
+    private LinearLayout leftCol, rightCol;
+
+    /** A place in the tray (what's going on now, stacked over the stick): full width (-1) or centred/right. */
+    private LinearLayout.LayoutParams trayParams(int gravity) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(gravity < 0 ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT,
+                                                                     LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (gravity >= 0)
+            lp.gravity = gravity;
+        lp.setMargins(0, 0, 0, Ui.dp(this, 6));
+        return lp;
+    }
     private TextView hintBanner;
     private String hiddenHint;
     private ChatPanel chat;
@@ -1115,6 +1266,11 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
 
     private void openChat() {
         Client c = App.get().client;
+        closeKin();
+        if (things.getVisibility() == View.VISIBLE)
+            closePanel();
+        closeActions();
+        closeChar();
         chat.setVisibility(View.VISIBLE);
         chat.show(c);
         chatBadge();
@@ -1248,6 +1404,9 @@ public class GameActivity extends Activity implements Client.Events, MapScreen.L
         }
         if (charPanel.getVisibility() == View.VISIBLE)
             charPanel.show(c);
+        if (kinPanel.getVisibility() == View.VISIBLE)
+            kinPanel.show(c, false);
+        partyRow(c);
         String hint = c.hint();
         String ht = hint == null || hint.isEmpty() ? null : hint + "   \u2715";
         hintBanner.setText(ht == null ? "" : ht);

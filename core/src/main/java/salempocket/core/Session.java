@@ -46,6 +46,10 @@ public final class Session {
         default void sound(int resId, double vol, double speed) {
         }
 
+        /** Music to play: a resource name ("" for silence), its version and whether it loops. */
+        default void music(String res, int ver, boolean loop) {
+        }
+
         /** The session ended: error is 0 for a normal end, else one of ERRORS' numbers. */
         void closed(int error);
     }
@@ -346,6 +350,19 @@ public final class Session {
             case Msg.RMSG_BUFF:
                 world.buff(m);
                 break;
+            case Msg.RMSG_GLOBLOB:
+                world.globlob(m);
+                break;
+            case Msg.RMSG_PARTY:
+                world.party(m);
+                break;
+            case Msg.RMSG_MUSIC: {
+                String name = m.string();
+                int ver = m.eom() ? -1 : m.uint16();
+                boolean loop = !m.eom() && m.uint8() != 0;
+                deliver(new Object[] {"music", name, ver, loop});
+                break;
+            }
             default:
                 /* time, buffs, sounds, music, party, character attributes, menus: not used here */
                 break;
@@ -374,6 +391,9 @@ public final class Session {
                 break;
             case "sfx":
                 l.sound((Integer) e[1], (Double) e[2], (Double) e[3]);
+                break;
+            case "music":
+                l.music((String) e[1], (Integer) e[2], (Boolean) e[3]);
                 break;
             default:
                 l.destroyWidget((Integer) e[1]);

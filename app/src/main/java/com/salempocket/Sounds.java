@@ -143,4 +143,79 @@ final class Sounds {
         else
             waiting.put(id, new float[] {v, rate});
     }
+
+    /* ---------------------------------------------------------------- music */
+
+    private android.media.MediaPlayer music;
+    private String musicRes;
+    float musicVolume = 0.45f;
+    boolean musicOn = true;
+
+    /** Plays the game's music (a resource with Ogg clips), looping if asked; "" or null stops it. */
+    void music(final String res, final boolean loop) {
+        musicRes = res == null || res.isEmpty() ? null : res;
+        stopMusic();
+        if (musicRes != null && musicOn)
+            startMusic(musicRes, loop, System.currentTimeMillis() + 60000);
+    }
+
+    private void startMusic(final String res, final boolean loop, final long until) {
+        if (!res.equals(musicRes) || !musicOn)
+            return;
+        Res r = App.get().looks.get(res);
+        if (r == null) {
+            if (System.currentTimeMillis() < until && App.get().looks.failure(res) == null)
+                main.postDelayed(() -> startMusic(res, loop, until), 500);
+            else
+                salempocket.core.Client.trace("music: " + res + " not here (" + App.get().looks.failure(res) + ")");
+            return;
+        }
+        List<Object[]> clips = r.sounds();
+        if (clips.isEmpty()) {
+            salempocket.core.Client.trace("music: " + res + " has no clips");
+            return;
+        }
+        try {
+            File f = new File(dir, "music-" + res.replace('/', '_') + ".ogg");
+            if (!f.isFile()) {
+                FileOutputStream o = new FileOutputStream(f);
+                o.write((byte[]) clips.get(0)[0]);
+                o.close();
+            }
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            mp.setDataSource(f.getPath());
+            mp.setLooping(loop);
+            mp.setVolume(musicVolume, musicVolume);
+            mp.prepare();
+            mp.start();
+            music = mp;
+            salempocket.core.Client.trace("music: " + res + (loop ? " (looping)" : ""));
+        } catch (Exception e) {
+            salempocket.core.Client.trace("music: " + res + " couldn't be played: " + e);
+        }
+    }
+
+    void stopMusic() {
+        if (music != null) {
+            try {
+                music.stop();
+            } catch (Exception e) {
+            }
+            music.release();
+            music = null;
+        }
+    }
+
+    /** Pauses the music while the app is away, and picks it up again. */
+    void pauseMusic(boolean pause) {
+        if (music == null)
+            return;
+        try {
+            if (pause)
+                music.pause();
+            else if (musicOn)
+                music.start();
+        } catch (Exception e) {
+        }
+    }
 }

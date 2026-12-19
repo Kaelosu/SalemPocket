@@ -129,8 +129,14 @@ public class App extends Application implements Client.Events {
         if (sounds == null) {
             sounds = new Sounds(getCacheDir());
             sounds.on = getSharedPreferences("view", MODE_PRIVATE).getBoolean("sound", true);
+            sounds.musicOn = getSharedPreferences("view", MODE_PRIVATE).getBoolean("music", true);
         }
         return sounds;
+    }
+
+    @Override
+    public void music(final String res, final boolean loop) {
+        main.post(() -> sounds().music(res, loop));
     }
 
     @Override

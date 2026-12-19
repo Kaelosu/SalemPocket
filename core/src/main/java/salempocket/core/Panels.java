@@ -147,8 +147,11 @@ public final class Panels {
         public String text;
         /** A button the game wants confirmed first ("cpbtn": Purge, Abandon market stand). */
         public boolean confirm;
-        /** What pressing it sends: "activate", or "cl" (a colony to choose, "ui/srv"). */
+        /** What pressing it sends: "activate", or "cl" (a colony to choose, "ui/srv"); and with what. */
         public String msg = "activate";
+        public Object[] args = new Object[0];
+        /** A village member's button: their kin id, whose name is its text (-1 for other buttons). */
+        public int kin = -1;
 
         Button(int id, String text) {
             this.id = id;
@@ -309,7 +312,7 @@ public final class Panels {
     /** Widget kinds shown (or deliberately left out) inside windows. */
     static final java.util.Set<String> KNOWN = new java.util.HashSet<String>(java.util.Arrays.asList(
         "inv", "isbox", "item", "btn", "cpbtn", "ui/srv", "lbl", "ui/rtext", "spbox", "log", "im", "vm", "text", "ui/shopbox", "ui/sellbox", "ui/pshopbox", "img", "scr", "hscr", "cnt", "fcnt", "ibtn",
-        "sm", "make", "epry"));
+        "sm", "make", "epry", "ui/mailbox"));
 
     private void describeShop(Shop sh, Object[] tt) {
         if (tt == null)
@@ -321,6 +324,38 @@ public final class Panels {
         sh.purity = tmp.purity;
     }
     Names names;
+    /** Kin names by id (for a village's members), or null. */
+    java.util.function.Function<Integer, String> kinName;
+    /** Villages ("pol"): window id -> the authority line's label and the meter; death windows ("ui/deadbox"). */
+    private final java.util.Set<Integer> villages = new java.util.HashSet<Integer>(), deathWins = new java.util.HashSet<Integer>();
+    /** Mail ("ui/mailbox"): widget -> its count, shown as a spec. */
+    private final Map<Integer, int[]> mail = new HashMap<Integer, int[]>();
+    /** Windows the game keeps but shows only when asked (the village window, as the desktop's Town button). */
+    private final java.util.Set<Integer> shut = new java.util.HashSet<Integer>();
+
+    /** The village window's id, or -1 if you have no village. */
+    int village() {
+        for (int v : villages)
+            return v;
+        return -1;
+    }
+
+    boolean isVillage(int id) {
+        return villages.contains(id);
+    }
+
+    /** Shows or puts away a window the game keeps. */
+    void shut(int id, boolean s) {
+        if (s ? shut.add(id) : shut.remove(id))
+            version++;
+    }
+
+    private static Button button(int id, String text, String msg, Object... args) {
+        Button b = new Button(id, text);
+        b.msg = msg;
+        b.args = args;
+        return b;
+    }
 
     /** The window a widget is in (its parent's, its grandparent's...), or null. */
     private Win windowOf(int parent) {
@@ -495,6 +530,48 @@ public final class Panels {
                 menu = new Menu(id, o);
                 return true;
             }
+            case "pol": {
+                /* your village: its name, authority, and members (tap one for their rights, as the desktop's list) */
+                Win w = new Win(id);
+                w.caption = "Village";
+                String nm = cargs.length > 0 ? String.valueOf(cargs[0]) : "";
+                w.labels.add(new Label(-1, nm));
+                wins.put(id, w);
+                villages.add(id);
+                shut.add(id);
+                version++;
+                return true;
+            }
+            case "ui/deadbox": {
+                /* "Notarius Publicus": colonists who willed you their things; inherit from one */
+                Win w = new Win(id);
+                w.caption = "Notarius Publicus";
+                w.labels.add(new Label(-1, "The following colonists have willed their property to you:"));
+                wins.put(id, w);
+                deathWins.add(id);
+                version++;
+                return true;
+            }
+            case "ui/mailbox": {
+                /* something sent to you: what, how many, and a Receive button */
+                Win w = windowOf(parent);
+                if (w == null) {
+                    w = new Win(-id);
+                    w.caption = "Mail";
+                    w.loose = true;
+                    w.holder = id;
+                    wins.put(-id, w);
+                }
+                int[] sp = {cargs.length > 0 ? num(cargs[0]) : -1, cargs.length > 1 ? num(cargs[1]) : 0};
+                mail.put(id, sp);
+                w.specs.add(sp);
+                Button b = button(id, "Receive", "recv");
+                buttons.put(id, b);
+                w.buttons.add(b);
+                parents.put(id, w.id);
+                version++;
+                return true;
+            }
             case "wnd": {
                 Win w = new Win(id);
                 w.caption = cargs.length > 1 && cargs[1] instanceof String ? (String) cargs[1] : null;
@@ -576,6 +653,43 @@ public final class Panels {
 
     /** A message to a widget; returns true if this was about one of these (then the screen should look again). */
     boolean message(int id, String name, Object[] args) {
+        if (villages.contains(id) && wins.get(id) != null) {
+            Win w = wins.get(id);
+            if (name.equals("auth") && args.length > 3) {
+                int auth = num(args[0]), cap = num(args[1]), drain = num(args[2]);
+                boolean off = num(args[3]) != 0;
+                w.meters.removeIf(m -> m.id == -2);
+                Meter m = new Meter(-2);
+                m.name = "Authority " + auth + "/" + cap + " \u00b7 drain " + drain + (off ? " (offline)" : "");
+                m.values = new int[] {cap > 0 ? Math.round(100f * auth / cap) : 0};
+                m.colours = new int[] {off ? 0xffc03030 : 0xff802020};
+                w.meters.add(m);
+            } else if (name.equals("add") && args.length > 0) {
+                Button b = button(id, "", "sel", num(args[0]));
+                b.kin = num(args[0]);
+                w.buttons.add(b);
+            } else if (name.equals("rm") && args.length > 0) {
+                int k = num(args[0]);
+                w.buttons.removeIf(b -> b.kin == k);
+            } else {
+                return false;
+            }
+            version++;
+            return true;
+        }
+        if (deathWins.contains(id) && wins.get(id) != null && name.equals("add") && args.length > 0) {
+            String who = String.valueOf(args[0]);
+            Button b = button(id, "Inherit from " + who, "ch", who);
+            b.confirm = true;
+            wins.get(id).buttons.add(b);
+            version++;
+            return true;
+        }
+        if (mail.containsKey(id) && name.equals("num") && args.length > 0) {
+            mail.get(id)[1] = num(args[0]);
+            version++;
+            return true;
+        }
         if (menu != null && id == menu.id) {
             if (name.equals("cancel") || name.equals("act"))
                 menu = null;
@@ -719,6 +833,23 @@ public final class Panels {
     /** A widget went away; returns true if it was one of these. */
     boolean destroyed(int id) {
         tree.remove(id);
+        villages.remove(id);
+        shut.remove(id);
+        deathWins.remove(id);
+        int[] ml = mail.remove(id);
+        if (ml != null) {
+            Integer p = parents.get(id);
+            Win w = p == null ? null : wins.get(p);
+            if (w != null)
+                w.specs.remove(ml);
+            if (wins.containsKey(-id) && wins.get(-id).holder == id) {
+                wins.remove(-id);
+                parents.remove(id);
+                buttons.remove(id);
+                version++;
+                return true;
+            }
+        }
         if (menu != null && id == menu.id) {
             menu = null;
             return true;
@@ -948,6 +1079,8 @@ public final class Panels {
         Inv main = mainInv >= 0 ? copy(invs.get(mainInv)) : null;
         List<Win> ws = new ArrayList<Win>();
         for (Win w : wins.values()) {
+            if (shut.contains(w.id))
+                continue;
             if (w.invs.isEmpty() && w.bins.isEmpty() && w.buttons.isEmpty() && w.shops.isEmpty() && w.lines.isEmpty() && w.choices.isEmpty()
                 && !w.npc && w.unknown.isEmpty() && w.labels.isEmpty() && w.inputs.isEmpty() && w.specs.isEmpty())
                 continue;
@@ -958,6 +1091,12 @@ public final class Panels {
                 Button nb = new Button(b.id, b.text);
                 nb.confirm = b.confirm;
                 nb.msg = b.msg;
+                nb.args = b.args;
+                nb.kin = b.kin;
+                if (b.kin >= 0 && kinName != null) {
+                    String kn = kinName.apply(b.kin);
+                    nb.text = kn != null ? kn : "(someone not in your kin list)";
+                }
                 c.buttons.add(nb);
             }
             for (int[] sp : w.specs)

@@ -409,6 +409,116 @@ public final class World {
         }
     }
 
+    /** The sun or moon: ambient, diffuse and specular colours (0xAARRGGBB) and its direction, in turns. */
+    public static final class Light {
+        public int amb = 0xff808080, dif = 0xffffffff, spc = 0xffffffff;
+        public double ang = 0.125, elev = 0.15;
+        /** The season (0 spring ... 3 winter) and server time in seconds, if told. */
+        public int season = -1;
+        public long time;
+
+        Light copy() {
+            Light l = new Light();
+            l.amb = amb; l.dif = dif; l.spc = spc; l.ang = ang; l.elev = elev; l.season = season; l.time = time;
+            return l;
+        }
+    }
+
+    private Light light = new Light();
+    public volatile int lightVersion;
+
+    /** RMSG_GLOBLOB: time, astronomy (skipped), light and sky (skipped). */
+    synchronized void globlob(Msg m) {
+        m.uint8();
+        while (!m.eom()) {
+            int t = m.uint8();
+            if (t == 0) {
+                light.time = m.int32();
+                light.season = m.uint8();
+            } else if (t == 2) {
+                light.amb = m.color();
+                light.dif = m.color();
+                light.spc = m.color();
+                light.ang = m.int32() / 1000000.0;
+                light.elev = m.int32() / 1000000.0;
+            } else if (t == 3) {
+                if (m.uint16() != 65535 && m.uint16() != 65535)
+                    m.int32();
+            } else if (t == 1) {
+                /* astronomy: day and year fractions, moon phase... we don't use it; it's the rest of the blob */
+                return;
+            } else {
+                return;
+            }
+            lightVersion++;
+        }
+    }
+
+    public synchronized Light light() {
+        return light.copy();
+    }
+
+    /** Your party: its members' object ids, the leader, and each member's colour and place (null when out of sight). */
+    public static final class Member {
+        public final long id;
+        public int color = 0xff000000;
+        public Coord c;
+
+        Member(long id) {
+            this.id = id;
+        }
+    }
+
+    private Map<Long, Member> party = new java.util.LinkedHashMap<Long, Member>();
+    private long leader = -1;
+    public volatile int partyVersion;
+
+    /** RMSG_PARTY: the member list, the leader, or one member's colour and place. */
+    synchronized void party(Msg m) {
+        while (!m.eom()) {
+            int t = m.uint8();
+            if (t == 0) {
+                Map<Long, Member> n = new java.util.LinkedHashMap<Long, Member>();
+                while (true) {
+                    long id = m.int32();
+                    if (id < 0)
+                        break;
+                    Member old = party.get(id);
+                    n.put(id, old != null ? old : new Member(id));
+                }
+                party = n;
+            } else if (t == 1) {
+                leader = m.int32();
+            } else if (t == 2) {
+                Member mb = party.get((long) m.int32());
+                Coord c = m.uint8() == 1 ? m.coord() : null;
+                int col = m.color();
+                if (mb != null) {
+                    mb.c = c;
+                    mb.color = col;
+                }
+            } else {
+                break;
+            }
+        }
+        partyVersion++;
+    }
+
+    public synchronized List<Member> party() {
+        List<Member> l = new ArrayList<Member>();
+        for (Member mb : party.values()) {
+            Member c = new Member(mb.id);
+            c.color = mb.color;
+            c.c = mb.c;
+            l.add(c);
+        }
+        return l;
+    }
+
+    public synchronized long leader() {
+        return leader;
+    }
+
     private final Map<Integer, Buff> buffs = new java.util.TreeMap<Integer, Buff>();
     public volatile int buffVersion;
 

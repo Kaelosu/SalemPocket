@@ -349,6 +349,10 @@ public class CoreTest {
             public void sound(String res, double vol, double speed) {
                 soundsHeard.add(res);
             }
+
+            public void music(String res, boolean loop) {
+                soundsHeard.add("music:" + res + (loop ? ":loop" : ""));
+            }
         };
         byte[] cookie = new byte[32];
         cookie[0] = 42;
@@ -791,6 +795,66 @@ public class CoreTest {
             if (w.id == 120)
                 c.press(w.buttons.get(0));
         check(waitFor(() -> f.wdgmsgs().contains("121 cl []"), 2000), "pressing it chooses it");
+        System.out.println("G17. kin, village, party, homestead pointer, will, mail, light, music");
+        int pme = (int) c.player();
+        Msg party = new Msg(Msg.RMSG_PARTY).adduint8(0).addint32(pme).addint32(55).addint32(-1).adduint8(1).addint32(pme)
+            .adduint8(2).addint32(55).adduint8(1).addcoord(new Coord(2000, 1000)).adduint8(255).adduint8(0).adduint8(0).adduint8(255);
+        Msg glob = new Msg(Msg.RMSG_GLOBLOB).adduint8(0).adduint8(0).addint32(1000).adduint8(1).adduint8(2)
+            .adduint8(40).adduint8(40).adduint8(60).adduint8(255).adduint8(200).adduint8(180).adduint8(160).adduint8(255)
+            .adduint8(255).adduint8(255).adduint8(255).adduint8(255).addint32(250000).addint32(100000);
+        f.rel(119, newwdg(130, "buddy", 3, new Object[] {"buddy"}), wdgmsg(130, "add", 7, "Anne", 1, 2, 1), wdgmsg(130, "add", 8, "Bob", 0, 0, 1),
+              newwdg(131, "pol", 3, new Object[] {"pol"}, "Plymouth"), wdgmsg(131, "auth", 50, 100, 2, 0), wdgmsg(131, "add", 7),
+              newwdg(132, "pv", 3, new Object[] {"party"}, pme), party, glob,
+              new Msg(Msg.RMSG_MUSIC).addstring("sfx/music/day").adduint16(1).adduint8(1),
+              newwdg(133, "ui/hrtptr:1", 3, new Object[] {"misc"}), wdgmsg(133, "upd", new Coord(5000, 5000)),
+              newwdg(134, "ui/deadbox:1", 3, new Object[] {"misc"}), wdgmsg(134, "add", "Old Tom"),
+              newwdg(135, "ui/mailbox:1", 3, new Object[] {"misc"}, 45, 3));
+        /* seq 119-133 */
+        check(waitFor(() -> c.kin().size() >= 2 && c.home() != null && c.world.party().size() == 2 && c.world.lightVersion > 0
+                      && soundsHeard.contains("music:sfx/music/day:loop"), 3000), "kin, pointer, party, light and music arrived: " + c.kin().size() + " " + c.home()
+              + " " + c.world.party().size() + " " + c.world.lightVersion + " " + soundsHeard);
+        check(c.kin().get(0).name.equals("Anne") && c.kin().get(0).online && c.kin().get(0).group == 2, "kin: online first, with group: " + c.kin().get(0).name + " " + c.kin().get(0).online + " " + c.kin().get(0).group);
+        check(c.home().equals(new Coord(5000, 5000)), "the homestead pointer");
+        World.Light lt = c.world.light();
+        check(lt.amb == 0xff28283c && Math.abs(lt.ang - 0.25) < 1e-9 && lt.season == 1, "the light: " + Integer.toHexString(lt.amb) + " " + lt.ang);
+        World.Member m55 = null;
+        for (World.Member m : c.world.party())
+            if (m.id == 55)
+                m55 = m;
+        check(m55 != null && m55.c.equals(new Coord(2000, 1000)) && m55.color == 0xffff0000 && c.world.leader() == pme, "party: a member's place and colour, the leader");
+        check(c.hasVillage(), "you have a village");
+        boolean polShown = false;
+        for (Panels.Win w : c.panels().windows)
+            polShown |= w.id == 131;
+        check(!polShown, "the village window is put away until asked for");
+        c.showVillage();
+        Panels.Win pol = null, dead = null, mailw = null;
+        for (Panels.Win w : c.panels().windows) {
+            if (w.id == 131)
+                pol = w;
+            if (w.id == 134)
+                dead = w;
+            if (w.id == -135)
+                mailw = w;
+        }
+        check(pol != null && pol.labels.get(0).text.equals("Plymouth") && pol.buttons.size() == 1 && pol.buttons.get(0).text.equals("Anne")
+              && pol.meters.size() == 1 && pol.meters.get(0).values[0] == 50, "the village: name, a member by kin name, authority");
+        c.press(pol.buttons.get(0));
+        check(waitFor(() -> f.wdgmsgs().contains("131 sel [7]"), 2000), "tapping a member selects them");
+        c.close(pol);
+        boolean polGone = true;
+        for (Panels.Win w : c.panels().windows)
+            polGone &= w.id != 131;
+        check(polGone && c.hasVillage(), "closing puts it away (it stays the game's)");
+        check(dead != null && dead.buttons.size() == 1 && dead.buttons.get(0).confirm, "the will: inherit, with a confirmation");
+        c.press(dead.buttons.get(0));
+        check(waitFor(() -> f.wdgmsgs().contains("134 ch [Old Tom]"), 2000), "inheriting sends the name");
+        check(mailw != null && mailw.specs.size() == 1 && mailw.specs.get(0)[1] == 3 && mailw.buttons.get(0).text.equals("Receive"), "mail: what and how many, Receive");
+        c.press(mailw.buttons.get(0));
+        c.kinDo(7, "inv");
+        c.leaveParty();
+        check(waitFor(() -> f.wdgmsgs().contains("135 recv []") && f.wdgmsgs().contains("130 inv [7]") && f.wdgmsgs().contains("132 leave []"), 2000),
+              "receiving mail, inviting kin, leaving the party");
         World.Gob g903 = s.world.gob(903);
         check(g903 != null && Math.abs(g903.angle - Math.PI / 2) < 1e-6, "news older than what an object already has doesn't turn it back: " + (g903 == null ? null : g903.angle));
         c.logout();

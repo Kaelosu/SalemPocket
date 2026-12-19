@@ -37,12 +37,12 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     }
 
     /* invariant: a body and the clothes painted over it land on exactly the same depths, so the clothes show */
-    private static final String VS = "invariant gl_Position;\n" + "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform float u_amb, u_dif, u_unlit;\n"
-        + "attribute vec3 a_pos;\n" + "attribute vec3 a_nrm;\n" + "attribute vec2 a_uv;\n" + "varying vec2 v_uv;\n" + "varying float v_light;\n"
+    private static final String VS = "invariant gl_Position;\n" + "uniform mat4 u_mvp;\n" + "uniform mat4 u_model;\n" + "uniform vec3 u_sun;\n" + "uniform vec3 u_amb, u_dif;\n" + "uniform float u_unlit;\n"
+        + "attribute vec3 a_pos;\n" + "attribute vec3 a_nrm;\n" + "attribute vec2 a_uv;\n" + "varying vec2 v_uv;\n" + "varying vec3 v_light;\n"
         + "void main() {\n" + "  gl_Position = u_mvp * vec4(a_pos, 1.0);\n" + "  vec3 n = normalize((u_model * vec4(a_nrm, 0.0)).xyz);\n"
-        + "  float d = max(dot(n, u_sun), 0.0);\n" + "  v_light = mix(u_amb + u_dif * d, 1.0, u_unlit);\n" + "  v_uv = a_uv;\n" + "}\n";
+        + "  float d = max(dot(n, u_sun), 0.0);\n" + "  v_light = mix(min(u_amb + u_dif * d, vec3(1.25)), vec3(1.0), u_unlit);\n" + "  v_uv = a_uv;\n" + "}\n";
     private static final String FS = "precision mediump float;\n" + "uniform sampler2D u_tex;\n" + "uniform vec4 u_col;\n" + "uniform float u_hastex, u_clip;\n"
-        + "varying vec2 v_uv;\n" + "varying float v_light;\n" + "void main() {\n"
+        + "varying vec2 v_uv;\n" + "varying vec3 v_light;\n" + "void main() {\n"
         + "  vec4 c = u_hastex > 0.5 ? texture2D(u_tex, v_uv) : u_col;\n" + "  if (c.a < u_clip) discard;\n"
         + "  gl_FragColor = vec4(c.rgb * v_light, c.a);\n" + "}\n";
 
@@ -129,6 +129,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         }
         lastStart = System.currentTimeMillis();
         long t0 = lastStart;
+        if (clear != null)
+            GLES20.glClearColor(clear[0], clear[1], clear[2], 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         Client c = client;
         if (c == null)
@@ -147,15 +149,54 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     private long lastError;
 
+    /** The game's light (day, dusk, night), once it has told us: towards the sun, and its colours. */
+    private float[] sun, amb, dif;
+    private int lightSeen = -1;
+
+    private static float[] rgb(int c, float k) {
+        return new float[] {((c >> 16) & 255) / 255f * k, ((c >> 8) & 255) / 255f * k, (c & 255) / 255f * k};
+    }
+
+    private void daylight(Client c) {
+        int v = c.world.lightVersion;
+        if (v == lightSeen || v == 0)
+            return;
+        lightSeen = v;
+        World.Light l = c.world.light();
+        float a = (float) (l.ang * Math.PI * 2), e = (float) (l.elev * Math.PI * 2);
+        sun = new float[] {(float) (Math.cos(a) * Math.cos(e)), (float) (Math.sin(a) * Math.cos(e)), (float) Math.sin(e)};
+        amb = rgb(l.amb, 1);
+        dif = rgb(l.dif, 1);
+        /* as the desktop client's "brighten": nights dark, but never so dark you can't see (its floor is 0.62) */
+        float top = Math.max(amb[0], Math.max(amb[1], amb[2]));
+        if (top < 0.45f) {
+            float k = top <= 0.01f ? 0 : 0.45f / top;
+            for (int i = 0; i < 3; i++)
+                amb[i] = top <= 0.01f ? 0.45f : amb[i] * k;
+        }
+        Client.trace(String.format(java.util.Locale.ROOT, "light: amb %08x dif %08x ang %.3f elev %.3f season %d", l.amb, l.dif, l.ang, l.elev, l.season));
+        float sky = Math.min(1, top / 0.6f);
+        clear = new float[] {0.05f + 0.25f * sky, 0.067f + 0.3f * sky, 0.09f + 0.35f * sky};
+    }
+
+    private float[] clear;
+
     private void frame(Client c, long t0) {
         follow(c, t0);
         Client.Placing pl = c.placing();
         scene.ghost = pl == null || pl.rc == null ? null : World.Gob.ghost(pl.resId, pl.sdt, pl.rc, pl.angle);
         Scene3.Frame f = scene.build(c.player(), t0);
         GLES20.glUseProgram(prog);
-        GLES20.glUniform3f(uSun, f.sun[0], f.sun[1], f.sun[2]);
-        GLES20.glUniform1f(uAmb, f.ambient);
-        GLES20.glUniform1f(uDif, f.diffuse);
+        daylight(c);
+        if (sun != null) {
+            GLES20.glUniform3f(uSun, sun[0], sun[1], sun[2]);
+            GLES20.glUniform3f(uAmb, amb[0], amb[1], amb[2]);
+            GLES20.glUniform3f(uDif, dif[0], dif[1], dif[2]);
+        } else {
+            GLES20.glUniform3f(uSun, f.sun[0], f.sun[1], f.sun[2]);
+            GLES20.glUniform3f(uAmb, f.ambient, f.ambient, f.ambient);
+            GLES20.glUniform3f(uDif, f.diffuse, f.diffuse, f.diffuse);
+        }
         GLES20.glUniform1i(uTex, 0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glEnableVertexAttribArray(aPos);

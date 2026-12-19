@@ -48,6 +48,8 @@ public final class MapPainter {
     public ResLoader looks;
     /** Pictures of the map made this way: by tile type textures when there are, else colours. */
     public boolean textures = true;
+    /** Names and speech over things (off for a minimap). */
+    public boolean labels = true;
 
     /** Where the view looks: centre in game units, pixels per game unit, and the view's size in pixels. */
     public double cx, cy, scale = 1.2;
@@ -242,6 +244,8 @@ public final class MapPainter {
                     break;
                 }
             }
+            if (!labels)
+                continue;
             String label = o.buddy != null ? o.buddy : (k == Kind.PERSON || o.id == selected) ? shortName((String) d[1]) : null;
             float ts = 12 * dp;
             if (label != null) {

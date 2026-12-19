@@ -49,6 +49,10 @@ public final class Client implements Session.Listener {
         default void sound(String res, double vol, double speed) {
         }
 
+        /** Music to play ("" to stop), and whether it loops. */
+        default void music(String res, boolean loop) {
+        }
+
         /** A chat line came (from, text; `notice` if it should be pointed out), or a channel opened or closed (nulls). */
         default void chat(int channel, String from, String text, boolean notice) {
         }
@@ -159,6 +163,7 @@ public final class Client implements Session.Listener {
         this.events = events;
         widgets.put(0, new Object[] {"root", -1});
         panels.names = world::resName;
+        panels.kinName = id -> buddyNames.get(id);
     }
 
     /* ---------------------------------------------------------------- what the app can do */
@@ -579,8 +584,8 @@ public final class Client implements Session.Listener {
     /** Closes a container's window. */
     /** Presses a button in a window (answers a question such as whether to travel). */
     public synchronized void press(Panels.Button b) {
-        trace("press " + b.id + " \"" + b.text + "\"");
-        session.wdgmsg(b.id, b.msg);
+        trace("press " + b.id + " \"" + b.text + "\" " + b.msg + " " + java.util.Arrays.toString(b.args));
+        session.wdgmsg(b.id, b.msg, b.args);
     }
 
     /** Answers an NPC: the choice's number. */
@@ -590,7 +595,11 @@ public final class Client implements Session.Listener {
     }
 
     public synchronized void close(Panels.Win w) {
-        if (panels.isWindow(w.id) && w.id >= 0) {
+        if (panels.isVillage(w.id)) {
+            /* the village window stays, put away (as the desktop's Town button does) */
+            panels.shut(w.id, true);
+            events.panels();
+        } else if (panels.isWindow(w.id) && w.id >= 0) {
             session.wdgmsg(w.id, "close");
         } else if (w.holder >= 0 && w.holder != gameui && widgets.containsKey(w.holder)) {
             /* a stack's or bag's things shown in a window of the app's: the widget holding them is asked to close */
@@ -685,8 +694,20 @@ public final class Client implements Session.Listener {
             events.status();
             return;
         }
-        if (t.equals("buddy"))
+        if (t.equals("buddy")) {
+            /* a new kin list (after changing character): the old one's people go */
             buddyWidget = id;
+            kin.clear();
+            kinVersion++;
+        }
+        if (t.equals("pv")) {
+            partyWidget = id;
+            return;
+        }
+        if (t.equals("ui/hrtptr")) {
+            pointers.put(id, NOWHERE);
+            return;
+        }
         switch (t) {
             case "charlist":
                 charlist = id;
@@ -967,7 +988,154 @@ public final class Client implements Session.Listener {
     private final java.util.LinkedHashMap<Integer, Chat> chats = new java.util.LinkedHashMap<Integer, Chat>();
     /** Your buddies' (memorised people's) names by id. */
     private final Map<Integer, String> buddyNames = new java.util.HashMap<Integer, String>();
-    private int buddyWidget = -1;
+    private int buddyWidget = -1, partyWidget = -1;
+
+    /* ---------------------------------------------------------------- kin, party, the homestead pointer */
+
+    /** Someone in your kin list: id, name, online (1) or not, their group (colour, 0-7), and whether you've met them. */
+    public static final class Kin {
+        public final int id;
+        public String name;
+        public boolean online, seen;
+        public int group;
+
+        Kin(int id) {
+            this.id = id;
+        }
+
+        Kin copy() {
+            Kin k = new Kin(id);
+            k.name = name;
+            k.online = online;
+            k.seen = seen;
+            k.group = group;
+            return k;
+        }
+    }
+
+    /** The desktop's kin group colours. */
+    public static final int[] KIN_COLOURS = {0xffffffff, 0xff00ff00, 0xffff0000, 0xff0000ff, 0xff00ffff, 0xffffff00, 0xffff00ff, 0xffff8000};
+    private final Map<Integer, Kin> kin = new java.util.LinkedHashMap<Integer, Kin>();
+    public volatile int kinVersion;
+
+    private void kinMessage(String name, Object[] a) {
+        int id = a.length > 0 ? Panels.num(a[0]) : -1;
+        Kin k = kin.get(id);
+        switch (name) {
+            case "add":
+            case "upd":
+                if (k == null)
+                    kin.put(id, k = new Kin(id));
+                if (a.length > 1)
+                    k.name = String.valueOf(a[1]);
+                if (a.length > 2)
+                    k.online = Panels.num(a[2]) > 0;
+                if (a.length > 3)
+                    k.group = Panels.num(a[3]);
+                if (a.length > 4)
+                    k.seen = Panels.num(a[4]) != 0;
+                buddyNames.put(id, k.name);
+                break;
+            case "chnm":
+                if (k != null && a.length > 1)
+                    k.name = String.valueOf(a[1]);
+                if (a.length > 1)
+                    buddyNames.put(id, String.valueOf(a[1]));
+                break;
+            case "rm":
+                kin.remove(id);
+                buddyNames.remove(id);
+                break;
+            case "chst":
+                if (k != null && a.length > 1) {
+                    k.online = Panels.num(a[1]) > 0;
+                    events.message(k.name + " is " + (k.online ? "online" : "offline") + " now.");
+                }
+                break;
+            default:
+                trace("kin: " + name + " " + java.util.Arrays.deepToString(a));
+                return;
+        }
+        kinVersion++;
+        events.status();
+    }
+
+    /** Your kin, online ones first, then by name. */
+    public synchronized List<Kin> kin() {
+        List<Kin> l = new ArrayList<Kin>();
+        for (Kin k : kin.values())
+            l.add(k.copy());
+        l.sort((x, y) -> x.online != y.online ? (x.online ? -1 : 1) : String.valueOf(x.name).compareToIgnoreCase(String.valueOf(y.name)));
+        return l;
+    }
+
+    public synchronized String kinName(int id) {
+        return buddyNames.get(id);
+    }
+
+    /** Kin list actions, as the desktop's buttons: "chat" (a private chat), "inv" (invite to your party), "rm". */
+    public synchronized void kinDo(int id, String what) {
+        if (buddyWidget >= 0) {
+            trace("kin " + what + " " + id);
+            session.wdgmsg(buddyWidget, what, id);
+        }
+    }
+
+    /** Renames someone in your kin list (your name for them), or puts them in a group (0-7). */
+    public synchronized void kinNick(int id, String nick) {
+        if (buddyWidget >= 0)
+            session.wdgmsg(buddyWidget, "nick", id, nick);
+    }
+
+    public synchronized void kinGroup(int id, int grp) {
+        if (buddyWidget >= 0)
+            session.wdgmsg(buddyWidget, "grp", id, grp);
+    }
+
+    /** Whether you have a village, and showing its window (members, authority). */
+    public synchronized boolean hasVillage() {
+        return panels.village() >= 0;
+    }
+
+    public synchronized void showVillage() {
+        int v = panels.village();
+        if (v >= 0) {
+            panels.shut(v, false);
+            events.panels();
+        }
+    }
+
+    /** Whether you're in a party (with someone else), and leaving it. */
+    public boolean inParty() {
+        return partyWidget >= 0 && world.party().size() > 1;
+    }
+
+    public synchronized void leaveParty() {
+        if (partyWidget >= 0) {
+            trace("party: leave");
+            session.wdgmsg(partyWidget, "leave");
+        }
+    }
+
+    /** A party member's name: their kin name, the name over their head, or null. */
+    public String memberName(long gob) {
+        World.Gob g = world.gob(gob);
+        if (g != null && g.buddy != null)
+            return g.buddy;
+        return gob == player() ? "You" : null;
+    }
+
+    private static final Coord NOWHERE = new Coord(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    /** Pointers the game shows ("ui/hrtptr": to your homestead): where they point, in game units. */
+    private final Map<Integer, Coord> pointers = new java.util.LinkedHashMap<Integer, Coord>();
+
+    /** Where your homestead's pointer points, or null. */
+    public synchronized Coord home() {
+        for (Coord c : pointers.values())
+            if (c != NOWHERE)
+                return c;
+        return null;
+    }
     public volatile int chatVersion;
 
     /** The chat channels, in the order they came. */
@@ -1059,12 +1227,12 @@ public final class Client implements Session.Listener {
     /** A message to a chat channel (or the buddy list); true if it was one. */
     private boolean chatMessage(int id, String name, Object[] args) {
         if (id == buddyWidget) {
-            if (name.equals("add") && args.length > 1)
-                buddyNames.put(Panels.num(args[0]), String.valueOf(args[1]));
-            else if (name.equals("chnm") && args.length > 1)
-                buddyNames.put(Panels.num(args[0]), String.valueOf(args[1]));
-            else if (name.equals("rm") && args.length > 0)
-                buddyNames.remove(Panels.num(args[0]));
+            kinMessage(name, args);
+            return true;
+        }
+        if (pointers.containsKey(id)) {
+            if (name.equals("upd"))
+                pointers.put(id, args.length > 0 && args[0] instanceof Coord ? (Coord) args[0] : NOWHERE);
             return true;
         }
         Chat c = chats.get(id);
@@ -1536,6 +1704,12 @@ public final class Client implements Session.Listener {
     }
 
     @Override
+    public void music(String res, int ver, boolean loop) {
+        trace("music " + (res.isEmpty() ? "(stop)" : res) + (loop ? " loop" : ""));
+        events.music(res, loop);
+    }
+
+    @Override
     public void sound(int resId, double vol, double speed) {
         String n = world.resName(resId);
         /* vol < 0: an overlay's resource, played only if it turns out to have sounds (not logged: most don't) */
@@ -1578,6 +1752,9 @@ public final class Client implements Session.Listener {
             events.characters(new ArrayList<String>(chars));
         if (id == newCharButton)
             newCharButton = -1;
+        if (id == partyWidget)
+            partyWidget = -1;
+        pointers.remove(id);
         if (chats.remove(id) != null) {
             chatVersion++;
             events.chat(id, null, null, false);
